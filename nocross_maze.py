@@ -1,0 +1,694 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import json
+import random
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, Literal
+
+
+Cell = tuple[int, int]
+Edge = tuple[Cell, Cell]
+Side = Literal["north", "south", "east", "west"]
+
+TILE_DIRECTIONS: dict[int, tuple[Side, ...]] = {
+    1: ("north", "east"),
+    2: ("south", "east"),
+    3: ("south", "west"),
+    4: ("north", "west"),
+    5: ("north", "south"),
+    6: ("west", "east"),
+    8: (),
+}
+
+SIDE_DELTA: dict[Side, Cell] = {
+    "north": (-1, 0),
+    "south": (1, 0),
+    "east": (0, 1),
+    "west": (0, -1),
+}
+
+OPPOSITE_SIDE: dict[Side, Side] = {
+    "north": "south",
+    "south": "north",
+    "east": "west",
+    "west": "east",
+}
+
+
+@dataclass(frozen=True)
+class Opening:
+    role: str
+    cell: Cell
+    side: Side
+
+
+@dataclass(frozen=True)
+class MazeModel:
+    rows: int
+    cols: int
+    passages: tuple[Edge, ...]
+    solution_path: tuple[Cell, ...]
+    openings: tuple[Opening, ...]
+    algorithm: dict[str, object]
+    source: dict[str, object]
+
+    def to_json_dict(self) -> dict[str, object]:
+        return {
+            "schema": "orthogonal-maze-v1",
+            "cells": "full-rectangular-grid",
+            "rows": self.rows,
+            "cols": self.cols,
+            "passages": [
+                [[left[0], left[1]], [right[0], right[1]]]
+                for left, right in self.passages
+            ],
+            "solution_path": [[row, col] for row, col in self.solution_path],
+            "openings": [
+                {
+                    "role": opening.role,
+                    "cell": [opening.cell[0], opening.cell[1]],
+                    "side": opening.side,
+                }
+                for opening in self.openings
+            ],
+            "algorithm": self.algorithm,
+            "source": self.source,
+        }
+
+    @classmethod
+    def from_json_dict(cls, data: dict[str, object]) -> "MazeModel":
+        schema = data.get("schema")
+        if schema != "orthogonal-maze-v1":
+            raise ValueError(f"Unsupported maze schema: {schema!r}")
+
+        passages = tuple(
+            normalize_edge((tuple(edge[0]), tuple(edge[1])))  # type: ignore[arg-type]
+            for edge in data["passages"]  # type: ignore[index]
+        )
+        solution_path = tuple(
+            (int(cell[0]), int(cell[1]))
+            for cell in data["solution_path"]  # type: ignore[index]
+        )
+        openings = tuple(
+            Opening(
+                role=str(opening["role"]),
+                cell=(int(opening["cell"][0]), int(opening["cell"][1])),
+                side=str(opening["side"]),  # type: ignore[arg-type]
+            )
+            for opening in data["openings"]  # type: ignore[index]
+        )
+        return cls(
+            rows=int(data["rows"]),
+            cols=int(data["cols"]),
+            passages=tuple(sorted(set(passages))),
+            solution_path=solution_path,
+            openings=openings,
+            algorithm=dict(data.get("algorithm", {})),  # type: ignore[arg-type]
+            source=dict(data.get("source", {})),  # type: ignore[arg-type]
+        )
+
+
+def parse_scheme_int_matrix(path: Path) -> list[list[int]]:
+    tokens = re.findall(r"\(|\)|-?\d+", path.read_text())
+    index = 0
+
+    def parse_expr() -> object:
+        nonlocal index
+        if index >= len(tokens):
+            raise ValueError("Unexpected end of Scheme list")
+        token = tokens[index]
+        index += 1
+        if token == "(":
+            result = []
+            while index < len(tokens) and tokens[index] != ")":
+                result.append(parse_expr())
+            if index >= len(tokens):
+                raise ValueError("Unclosed Scheme list")
+            index += 1
+            return result
+        if token == ")":
+            raise ValueError("Unexpected closing parenthesis")
+        return int(token)
+
+    parsed = parse_expr()
+    if index != len(tokens):
+        raise ValueError("Unexpected tokens after matrix")
+    if not isinstance(parsed, list) or not parsed:
+        raise ValueError("Expected a non-empty matrix")
+
+    matrix: list[list[int]] = []
+    width: int | None = None
+    for row in parsed:
+        if not isinstance(row, list) or not row:
+            raise ValueError("Expected every matrix row to be a non-empty list")
+        converted = [int(value) for value in row]
+        if width is None:
+            width = len(converted)
+        elif len(converted) != width:
+            raise ValueError("Expected a rectangular matrix")
+        unknown = set(converted) - set(TILE_DIRECTIONS)
+        if unknown:
+            raise ValueError(f"Unsupported tile index value(s): {sorted(unknown)}")
+        matrix.append(converted)
+    return matrix
+
+
+def normalize_edge(edge: Edge) -> Edge:
+    left, right = edge
+    return (left, right) if left <= right else (right, left)
+
+
+def step(cell: Cell, side: Side) -> Cell:
+    drow, dcol = SIDE_DELTA[side]
+    return cell[0] + drow, cell[1] + dcol
+
+
+def in_bounds(rows: int, cols: int, cell: Cell) -> bool:
+    row, col = cell
+    return 0 <= row < rows and 0 <= col < cols
+
+
+def grid_neighbors(rows: int, cols: int, cell: Cell) -> list[Cell]:
+    return [
+        neighbor
+        for side in ("north", "south", "east", "west")
+        if in_bounds(rows, cols, (neighbor := step(cell, side)))
+    ]
+
+
+def border_cells(rows: int, cols: int) -> Iterable[Cell]:
+    yield from ((0, col) for col in range(cols))
+    yield from ((rows - 1, col) for col in range(cols))
+    yield from ((row, 0) for row in range(1, rows - 1))
+    yield from ((row, cols - 1) for row in range(1, rows - 1))
+
+
+def outward_side(matrix: list[list[int]], cell: Cell) -> Side | None:
+    rows = len(matrix)
+    cols = len(matrix[0])
+    row, col = cell
+    for side in TILE_DIRECTIONS[matrix[row][col]]:
+        if not in_bounds(rows, cols, step(cell, side)):
+            return side
+    return None
+
+
+def find_solution_endpoints(matrix: list[list[int]]) -> tuple[Opening, Opening]:
+    rows = len(matrix)
+    cols = len(matrix[0])
+    endpoints: list[Opening] = []
+    for cell in border_cells(rows, cols):
+        side = outward_side(matrix, cell)
+        if side is not None:
+            role = "entry" if not endpoints else "exit"
+            endpoints.append(Opening(role=role, cell=cell, side=side))
+
+    if len(endpoints) != 2:
+        cells = [(opening.cell, opening.side) for opening in endpoints]
+        raise ValueError(f"Expected exactly two solution endpoints, found {cells}")
+    return endpoints[0], endpoints[1]
+
+
+def connected_path_neighbor(
+    matrix: list[list[int]], cell: Cell, side: Side
+) -> Cell | None:
+    rows = len(matrix)
+    cols = len(matrix[0])
+    neighbor = step(cell, side)
+    if not in_bounds(rows, cols, neighbor):
+        return None
+    nrow, ncol = neighbor
+    if OPPOSITE_SIDE[side] not in TILE_DIRECTIONS[matrix[nrow][ncol]]:
+        return None
+    return neighbor
+
+
+def extract_solution_path(matrix: list[list[int]]) -> tuple[Cell, ...]:
+    entry, exit_ = find_solution_endpoints(matrix)
+    current = entry.cell
+    previous: Cell | None = None
+    path = [current]
+    seen = {current}
+
+    while current != exit_.cell:
+        row, col = current
+        candidates = [
+            neighbor
+            for side in TILE_DIRECTIONS[matrix[row][col]]
+            if (neighbor := connected_path_neighbor(matrix, current, side)) is not None
+            and neighbor != previous
+        ]
+        if len(candidates) != 1:
+            raise ValueError(
+                f"Expected one next solution cell at {current}, found {candidates}"
+            )
+        previous, current = current, candidates[0]
+        if current in seen and current != exit_.cell:
+            raise ValueError(f"Solution path revisits cell {current}")
+        path.append(current)
+        seen.add(current)
+
+    non_empty = {
+        (row, col)
+        for row, values in enumerate(matrix)
+        for col, value in enumerate(values)
+        if value != 8
+    }
+    if seen != non_empty:
+        missing = sorted(non_empty - seen)[:10]
+        extra = sorted(seen - non_empty)[:10]
+        raise ValueError(
+            "Solution path does not match non-empty tiles; "
+            f"missing={missing}, extra={extra}"
+        )
+    return tuple(path)
+
+
+def wilson_passages(
+    rows: int, cols: int, solution_path: tuple[Cell, ...], seed: int | None
+) -> tuple[Edge, ...]:
+    rng = random.Random(seed)
+    passages: set[Edge] = set()
+    visited = [[False for _ in range(cols)] for _ in range(rows)]
+
+    for left, right in zip(solution_path, solution_path[1:]):
+        passages.add(normalize_edge((left, right)))
+    for row, col in solution_path:
+        visited[row][col] = True
+
+    def first_unvisited() -> Cell | None:
+        for row in range(rows):
+            for col in range(cols):
+                if not visited[row][col]:
+                    return row, col
+        return None
+
+    while (start := first_unvisited()) is not None:
+        walk = [start]
+        positions = {start: 0}
+        current = start
+        while not visited[current[0]][current[1]]:
+            neighbor = rng.choice(grid_neighbors(rows, cols, current))
+            existing = positions.get(neighbor)
+            if existing is not None:
+                for cell in walk[existing + 1 :]:
+                    positions.pop(cell, None)
+                walk = walk[: existing + 1]
+            else:
+                positions[neighbor] = len(walk)
+                walk.append(neighbor)
+            current = walk[-1]
+
+        for left, right in zip(walk, walk[1:]):
+            passages.add(normalize_edge((left, right)))
+        for row, col in walk:
+            visited[row][col] = True
+
+    return tuple(sorted(passages))
+
+
+def build_model(solution_file: Path, seed: int | None) -> MazeModel:
+    matrix = parse_scheme_int_matrix(solution_file)
+    solution_path = extract_solution_path(matrix)
+    entry, exit_ = find_solution_endpoints(matrix)
+    rows = len(matrix)
+    cols = len(matrix[0])
+    passages = wilson_passages(rows, cols, solution_path, seed)
+    model = MazeModel(
+        rows=rows,
+        cols=cols,
+        passages=passages,
+        solution_path=solution_path,
+        openings=(entry, exit_),
+        algorithm={"name": "wilson", "seed": seed},
+        source={
+            "tile_file": str(solution_file),
+            "tile_encoding": {
+                "1": "north-east corner",
+                "2": "south-east corner",
+                "3": "south-west corner",
+                "4": "north-west corner",
+                "5": "vertical",
+                "6": "horizontal",
+                "8": "not on solution path",
+            },
+        },
+    )
+    validate_model(model)
+    return model
+
+
+def validate_model(model: MazeModel) -> None:
+    cells = {(row, col) for row in range(model.rows) for col in range(model.cols)}
+    passages = set(model.passages)
+    if len(passages) != model.rows * model.cols - 1:
+        raise ValueError(
+            f"Expected {model.rows * model.cols - 1} passages, found {len(passages)}"
+        )
+    for left, right in passages:
+        if left not in cells or right not in cells:
+            raise ValueError(f"Passage is out of bounds: {(left, right)}")
+        if right not in grid_neighbors(model.rows, model.cols, left):
+            raise ValueError(f"Passage does not connect adjacent cells: {(left, right)}")
+
+    graph: dict[Cell, list[Cell]] = {cell: [] for cell in cells}
+    for left, right in passages:
+        graph[left].append(right)
+        graph[right].append(left)
+
+    stack = [(0, 0)]
+    seen = set(stack)
+    while stack:
+        current = stack.pop()
+        for neighbor in graph[current]:
+            if neighbor not in seen:
+                seen.add(neighbor)
+                stack.append(neighbor)
+    if seen != cells:
+        raise ValueError("Maze passages do not form a connected spanning tree")
+
+    for left, right in zip(model.solution_path, model.solution_path[1:]):
+        if normalize_edge((left, right)) not in passages:
+            raise ValueError(f"Solution edge is missing from passages: {(left, right)}")
+
+
+def write_model(model: MazeModel, path: Path) -> None:
+    path.write_text(json.dumps(model.to_json_dict(), indent=2) + "\n")
+
+
+def read_model(path: Path) -> MazeModel:
+    model = MazeModel.from_json_dict(json.loads(path.read_text()))
+    validate_model(model)
+    return model
+
+
+def is_opening(model: MazeModel, cell: Cell, side: Side) -> bool:
+    return any(opening.cell == cell and opening.side == side for opening in model.openings)
+
+
+def wall_segments(model: MazeModel) -> tuple[tuple[tuple[int, int], tuple[int, int]], ...]:
+    passages = set(model.passages)
+    walls: set[tuple[tuple[int, int], tuple[int, int]]] = set()
+
+    def add_segment(start: tuple[int, int], end: tuple[int, int]) -> None:
+        walls.add((start, end) if start <= end else (end, start))
+
+    for row in range(model.rows):
+        for col in range(model.cols):
+            cell = (row, col)
+            sides: tuple[tuple[Side, tuple[int, int], tuple[int, int]], ...] = (
+                ("north", (col, row), (col + 1, row)),
+                ("south", (col, row + 1), (col + 1, row + 1)),
+                ("west", (col, row), (col, row + 1)),
+                ("east", (col + 1, row), (col + 1, row + 1)),
+            )
+            for side, start, end in sides:
+                neighbor = step(cell, side)
+                if in_bounds(model.rows, model.cols, neighbor):
+                    if normalize_edge((cell, neighbor)) not in passages:
+                        add_segment(start, end)
+                elif not is_opening(model, cell, side):
+                    add_segment(start, end)
+
+    return tuple(sorted(walls))
+
+
+def merged_wall_segments(
+    model: MazeModel,
+) -> tuple[tuple[tuple[int, int], tuple[int, int]], ...]:
+    horizontal: dict[int, list[tuple[int, int]]] = {}
+    vertical: dict[int, list[tuple[int, int]]] = {}
+
+    for (x1, y1), (x2, y2) in wall_segments(model):
+        if y1 == y2:
+            horizontal.setdefault(y1, []).append((x1, x2))
+        elif x1 == x2:
+            vertical.setdefault(x1, []).append((y1, y2))
+        else:
+            raise ValueError(f"Expected axis-aligned wall segment: {((x1, y1), (x2, y2))}")
+
+    merged: list[tuple[tuple[int, int], tuple[int, int]]] = []
+
+    for y, intervals in horizontal.items():
+        for start, end in merge_intervals(intervals):
+            merged.append(((start, y), (end, y)))
+
+    for x, intervals in vertical.items():
+        for start, end in merge_intervals(intervals):
+            merged.append(((x, start), (x, end)))
+
+    return tuple(sorted(merged))
+
+
+def merge_intervals(intervals: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    if not intervals:
+        return []
+
+    result = []
+    current_start, current_end = sorted(intervals)[0]
+    for start, end in sorted(intervals)[1:]:
+        if start <= current_end:
+            current_end = max(current_end, end)
+        else:
+            result.append((current_start, current_end))
+            current_start, current_end = start, end
+    result.append((current_start, current_end))
+    return result
+
+
+def wall_joint_points(model: MazeModel) -> tuple[tuple[int, int], ...]:
+    points = set()
+    for start, end in merged_wall_segments(model):
+        points.add(start)
+        points.add(end)
+    return tuple(sorted(points))
+
+
+def write_svg(
+    model: MazeModel,
+    path: Path,
+    cell_size: float = 18.0,
+    margin: float = 8.0,
+    wall_width: float = 2.0,
+) -> None:
+    width = model.cols * cell_size + 2 * margin
+    height = model.rows * cell_size + 2 * margin
+
+    def point(x: float, y: float) -> tuple[float, float]:
+        return margin + x * cell_size, margin + y * cell_size
+
+    wall_lines = []
+    for (x1, y1), (x2, y2) in wall_segments(model):
+        sx1, sy1 = point(x1, y1)
+        sx2, sy2 = point(x2, y2)
+        wall_lines.append(
+            f'<line x1="{sx1:g}" y1="{sy1:g}" x2="{sx2:g}" y2="{sy2:g}" />'
+        )
+
+    path_points = " ".join(
+        f"{point(col + 0.5, row + 0.5)[0]:g},{point(col + 0.5, row + 0.5)[1]:g}"
+        for row, col in model.solution_path
+    )
+
+    svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="{width:g}" height="{height:g}" viewBox="0 0 {width:g} {height:g}">
+  <rect width="100%" height="100%" fill="white" />
+  <polyline points="{path_points}" fill="none" stroke="#d33" stroke-width="{max(2.0, cell_size * 0.22):g}" stroke-linecap="round" stroke-linejoin="round" opacity="0.75" />
+  <g stroke="black" stroke-width="{wall_width:g}" stroke-linecap="square">
+    {"".join(wall_lines)}
+  </g>
+</svg>
+"""
+    path.write_text(svg)
+
+
+def export_solid(
+    model: MazeModel,
+    path: Path,
+    cell_size: float = 8.0,
+    wall_thickness: float = 1.0,
+    wall_height: float = 5.0,
+    floor_thickness: float = 0.8,
+    show_solution_path: bool = False,
+    solution_width: float | None = None,
+    solution_height: float = 1.2,
+    solution_floor_gap: float = 0.5,
+    solution_end_extension: float | None = None,
+) -> None:
+    from build123d import Align, Box, Compound, Location, export_step, export_stl
+
+    solids = [
+        Location((-wall_thickness / 2, -wall_thickness / 2, 0))
+        * Box(
+            model.cols * cell_size + wall_thickness,
+            model.rows * cell_size + wall_thickness,
+            floor_thickness,
+            align=(Align.MIN, Align.MIN, Align.MIN),
+        )
+    ]
+
+    for (x1, y1), (x2, y2) in merged_wall_segments(model):
+        if y1 == y2:
+            x = x1 * cell_size - wall_thickness / 2
+            y = grid_y_to_world(model, y1, cell_size) - wall_thickness / 2
+            solids.append(
+                Location((x, y, 0))
+                * Box(
+                    (x2 - x1) * cell_size + wall_thickness,
+                    wall_thickness,
+                    floor_thickness + wall_height,
+                    align=(Align.MIN, Align.MIN, Align.MIN),
+                )
+            )
+        elif x1 == x2:
+            x = x1 * cell_size - wall_thickness / 2
+            world_y1 = grid_y_to_world(model, y1, cell_size)
+            world_y2 = grid_y_to_world(model, y2, cell_size)
+            y = min(world_y1, world_y2) - wall_thickness / 2
+            solids.append(
+                Location((x, y, 0))
+                * Box(
+                    wall_thickness,
+                    abs(world_y2 - world_y1) + wall_thickness,
+                    floor_thickness + wall_height,
+                    align=(Align.MIN, Align.MIN, Align.MIN),
+                )
+            )
+        else:
+            raise ValueError(f"Expected axis-aligned wall segment: {((x1, y1), (x2, y2))}")
+
+    maze_solid = solids[0].fuse(*solids[1:]).clean().fix()
+    result = maze_solid
+
+    if show_solution_path:
+        path_solid = make_solution_path_solid(
+            model,
+            cell_size=cell_size,
+            wall_thickness=wall_thickness,
+            floor_thickness=floor_thickness,
+            wall_height=wall_height,
+            width=solution_width if solution_width is not None else 1.2,
+            height=solution_height,
+            floor_gap=solution_floor_gap,
+            end_extension=(
+                solution_end_extension
+                if solution_end_extension is not None
+                else cell_size * 0.75
+            ),
+        )
+        result = Compound([maze_solid, path_solid])
+
+    suffix = path.suffix.lower()
+    if suffix == ".stl":
+        ok = export_stl(result, str(path))
+    elif suffix in {".step", ".stp"}:
+        ok = export_step(result, str(path))
+    else:
+        raise ValueError("3D output must end in .stl, .step, or .stp")
+    if not ok:
+        raise RuntimeError(f"Failed to export {path}")
+
+
+def make_solution_path_solid(
+    model: MazeModel,
+    cell_size: float,
+    wall_thickness: float,
+    floor_thickness: float,
+    wall_height: float,
+    width: float,
+    height: float,
+    floor_gap: float,
+    end_extension: float,
+):
+    from build123d import Align, Box, Location
+
+    if width <= 0:
+        raise ValueError("Solution path width must be positive")
+    if height <= 0:
+        raise ValueError("Solution path height must be positive")
+    if floor_gap < 0:
+        raise ValueError("Solution path floor gap must be non-negative")
+    if floor_gap + height >= wall_height:
+        raise ValueError(
+            "Solution path must stay below the wall top: "
+            f"floor_gap + height = {floor_gap + height:g}, wall_height = {wall_height:g}"
+        )
+    if width >= cell_size - wall_thickness:
+        raise ValueError("Solution path width is too large for the cell size")
+    if end_extension < 0:
+        raise ValueError("Solution path end extension must be non-negative")
+
+    z = floor_thickness + floor_gap
+    solids = []
+    polyline = solution_overlay_points(model, cell_size, end_extension)
+
+    for left, right in zip(polyline, polyline[1:]):
+        left_x, left_y = left
+        right_x, right_y = right
+
+        if left_y == right_y:
+            x = min(left_x, right_x)
+            y = left_y - width / 2
+            length = abs(right_x - left_x)
+            solids.append(
+                Location((x, y, z))
+                * Box(length, width, height, align=(Align.MIN, Align.MIN, Align.MIN))
+            )
+        elif left_x == right_x:
+            x = left_x - width / 2
+            y = min(left_y, right_y)
+            length = abs(right_y - left_y)
+            solids.append(
+                Location((x, y, z))
+                * Box(width, length, height, align=(Align.MIN, Align.MIN, Align.MIN))
+            )
+        else:
+            raise ValueError(f"Solution path has a diagonal step: {(left, right)}")
+
+    for center_x, center_y in polyline:
+        solids.append(
+            Location((center_x - width / 2, center_y - width / 2, z))
+            * Box(width, width, height, align=(Align.MIN, Align.MIN, Align.MIN))
+        )
+
+    return solids[0].fuse(*solids[1:]).clean().fix()
+
+
+def solution_overlay_points(
+    model: MazeModel, cell_size: float, end_extension: float
+) -> tuple[tuple[float, float], ...]:
+    points = [
+        ((col + 0.5) * cell_size, grid_y_to_world(model, row + 0.5, cell_size))
+        for row, col in model.solution_path
+    ]
+    opening_by_role = {opening.role: opening for opening in model.openings}
+    entry = opening_by_role.get("entry", model.openings[0])
+    exit_ = opening_by_role.get("exit", model.openings[-1])
+    return (
+        outside_opening_point(model, entry, cell_size, end_extension),
+        *points,
+        outside_opening_point(model, exit_, cell_size, end_extension),
+    )
+
+
+def outside_opening_point(
+    model: MazeModel, opening: Opening, cell_size: float, extension: float
+) -> tuple[float, float]:
+    row, col = opening.cell
+    center_x = (col + 0.5) * cell_size
+    center_y = grid_y_to_world(model, row + 0.5, cell_size)
+    if opening.side == "west":
+        return -extension, center_y
+    if opening.side == "east":
+        return model.cols * cell_size + extension, center_y
+    if opening.side == "north":
+        return center_x, model.rows * cell_size + extension
+    if opening.side == "south":
+        return center_x, -extension
+    raise ValueError(f"Unsupported opening side: {opening.side}")
+
+
+def grid_y_to_world(model: MazeModel, grid_y: float, cell_size: float) -> float:
+    return (model.rows - grid_y) * cell_size
