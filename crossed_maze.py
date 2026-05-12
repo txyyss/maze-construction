@@ -16,6 +16,18 @@ Side = Literal["north", "south", "east", "west"]
 CrossingMode = Literal["random", "horizontal-over", "vertical-over"]
 Axis = Literal["horizontal", "vertical"]
 
+
+@dataclass(frozen=True)
+class CellBox:
+    x1: float
+    x2: float
+    x3: float
+    x4: float
+    y1: float
+    y2: float
+    y3: float
+    y4: float
+
 TILE_DIRECTIONS: dict[int, tuple[Side, ...]] = {
     1: ("north", "east"),
     2: ("south", "east"),
@@ -218,8 +230,8 @@ def build_model(
     )
 
     for row, col in solution_path:
-        add_vertical_crossing(row, col, nodes, crossing_axes, crossing_sources, uf, candidates)
-        add_horizontal_crossing(row, col, nodes, crossing_axes, crossing_sources, uf, candidates)
+        add_path_crossing(row, col, "vertical", nodes, crossing_axes, crossing_sources, uf, candidates)
+        add_path_crossing(row, col, "horizontal", nodes, crossing_axes, crossing_sources, uf, candidates)
 
     add_random_crossings(rows, cols, rng, nodes, crossing_axes, crossing_sources, uf, candidates)
 
@@ -393,23 +405,8 @@ def add_crossing(
     crossing_sources[over] = source
     remove_candidate_edges_incident(candidates, over)
 
-    if over_axis == "horizontal":
-        edges = [
-            (node_id("over", row, col - 1), over),
-            (over, node_id("over", row, col + 1)),
-            (node_id("over", row - 1, col), under),
-            (under, node_id("over", row + 1, col)),
-        ]
-    else:
-        edges = [
-            (node_id("over", row - 1, col), over),
-            (over, node_id("over", row + 1, col)),
-            (node_id("over", row, col - 1), under),
-            (under, node_id("over", row, col + 1)),
-        ]
-
     fixed_links: list[dict[str, object]] = []
-    for left, right in edges:
+    for left, right in crossing_edges(row, col, over_axis, under):
         merge_nodes(nodes, uf, left, right, require_merge=True)
         if source == "source-tile":
             fixed_links.append(
@@ -435,21 +432,30 @@ def can_place_crossing(
         return False
     if require_unlinked and nodes[over].links:
         return False
-    neighbor_ids = [
-        node_id("over", row - 1, col),
-        node_id("over", row + 1, col),
-        node_id("over", row, col - 1),
-        node_id("over", row, col + 1),
-    ]
+    neighbor_ids = neighbor_node_ids(row, col)
     if any(neighbor not in nodes for neighbor in neighbor_ids):
         return False
     north, south, west, east = neighbor_ids
     return can_merge(uf, east, west) and can_merge(uf, north, south)
 
 
-def add_vertical_crossing(
+def crossing_edges(
     row: int,
     col: int,
+    over_axis: Axis,
+    under: str,
+) -> list[tuple[str, str]]:
+    over = node_id("over", row, col)
+    north, south, west, east = neighbor_node_ids(row, col)
+    if over_axis == "horizontal":
+        return [(west, over), (over, east), (north, under), (under, south)]
+    return [(north, over), (over, south), (west, under), (under, east)]
+
+
+def add_path_crossing(
+    row: int,
+    col: int,
+    over_axis: Axis,
     nodes: dict[str, Node],
     crossing_axes: dict[str, Axis],
     crossing_sources: dict[str, str],
@@ -457,52 +463,38 @@ def add_vertical_crossing(
     candidates: list[tuple[str, str]],
 ) -> bool:
     over = node_id("over", row, col)
-    north = node_id("over", row - 1, col)
-    south = node_id("over", row + 1, col)
-    west = node_id("over", row, col - 1)
-    east = node_id("over", row, col + 1)
+    north, south, west, east = neighbor_node_ids(row, col)
     if not all(node in nodes for node in (over, north, south, west, east)):
         return False
-    if over in crossing_axes or not is_axis_passage(nodes[over], nodes, "vertical"):
+    if over in crossing_axes or not is_axis_passage(nodes[over], nodes, over_axis):
         return False
-    if any(has_under_cell(crossing_axes, cell) for cell in ((row, col), (row - 1, col), (row + 1, col))):
+
+    if over_axis == "vertical":
+        protected_cells = ((row, col), (row - 1, col), (row + 1, col))
+        bridge_nodes = (west, east)
+    else:
+        protected_cells = ((row, col), (row, col - 1), (row, col + 1))
+        bridge_nodes = (north, south)
+
+    if any(has_under_cell(crossing_axes, cell) for cell in protected_cells):
         return False
-    if not (can_merge(uf, over, east) and can_merge(uf, over, west) and can_merge(uf, west, east)):
+    merge_checks = ((over, bridge_nodes[0]), (over, bridge_nodes[1]), bridge_nodes)
+    if not all(can_merge(uf, left, right) for left, right in merge_checks):
         return False
-    under = add_under_node(row, col, nodes, crossing_axes, crossing_sources, uf, "vertical", "path-crossing")
+    under = add_under_node(row, col, nodes, crossing_axes, crossing_sources, uf, over_axis, "path-crossing")
     remove_candidate_edges_incident(candidates, over)
-    merge_nodes(nodes, uf, west, under, require_merge=True)
-    merge_nodes(nodes, uf, east, under, require_merge=True)
+    for bridge_node in bridge_nodes:
+        merge_nodes(nodes, uf, bridge_node, under, require_merge=True)
     return True
 
 
-def add_horizontal_crossing(
-    row: int,
-    col: int,
-    nodes: dict[str, Node],
-    crossing_axes: dict[str, Axis],
-    crossing_sources: dict[str, str],
-    uf: UnionFind,
-    candidates: list[tuple[str, str]],
-) -> bool:
-    over = node_id("over", row, col)
-    north = node_id("over", row - 1, col)
-    south = node_id("over", row + 1, col)
-    west = node_id("over", row, col - 1)
-    east = node_id("over", row, col + 1)
-    if not all(node in nodes for node in (over, north, south, west, east)):
-        return False
-    if over in crossing_axes or not is_axis_passage(nodes[over], nodes, "horizontal"):
-        return False
-    if any(has_under_cell(crossing_axes, cell) for cell in ((row, col), (row, col - 1), (row, col + 1))):
-        return False
-    if not (can_merge(uf, over, north) and can_merge(uf, over, south) and can_merge(uf, north, south)):
-        return False
-    under = add_under_node(row, col, nodes, crossing_axes, crossing_sources, uf, "horizontal", "path-crossing")
-    remove_candidate_edges_incident(candidates, over)
-    merge_nodes(nodes, uf, north, under, require_merge=True)
-    merge_nodes(nodes, uf, south, under, require_merge=True)
-    return True
+def neighbor_node_ids(row: int, col: int) -> tuple[str, str, str, str]:
+    return (
+        node_id("over", row - 1, col),
+        node_id("over", row + 1, col),
+        node_id("over", row, col - 1),
+        node_id("over", row, col + 1),
+    )
 
 
 def add_under_node(
@@ -900,24 +892,14 @@ def cell_passage_polygons(
     margin: float,
     opening_directions: set[Side] | None = None,
 ) -> list[tuple[Point, ...]]:
-    row, col = json_cell(node)
-    x1 = margin + col * cell_size
-    y1 = margin + row * cell_size
-    x2 = x1 + inset
-    y2 = y1 + inset
-    x3 = x1 + cell_size - inset
-    y3 = y1 + cell_size - inset
-    x4 = x1 + cell_size
-    y4 = y1 + cell_size
-    directions = json_directions(node)
-    if opening_directions:
-        directions |= opening_directions
-
-    if node.get("layer") == "over":
-        return over_passage_polygons(x1, x2, x3, x4, y1, y2, y3, y4, directions)
-    if node.get("layer") == "under":
-        return under_passage_polygons(x1, x2, x3, x4, y1, y2, y3, y4, directions)
-    raise ValueError(f"Unsupported node layer: {node.get('layer')!r}")
+    box, directions, layer = cell_render_state(
+        node, cell_size, inset, margin, opening_directions
+    )
+    if layer == "over":
+        return over_lane_polygons(box, directions)
+    if layer == "under":
+        return under_lane_polygons(box, directions)
+    raise ValueError(f"Unsupported node layer: {layer!r}")
 
 
 def cell_wall_segments(
@@ -927,73 +909,85 @@ def cell_wall_segments(
     margin: float,
     opening_directions: set[Side] | None = None,
 ) -> list[Segment]:
+    box, directions, layer = cell_render_state(
+        node, cell_size, inset, margin, opening_directions
+    )
+    if layer == "over":
+        return over_wall_segments(box, directions)
+    if layer == "under":
+        return under_wall_segments(box, directions)
+    raise ValueError(f"Unsupported node layer: {layer!r}")
+
+
+def cell_render_state(
+    node: dict[str, object],
+    cell_size: float,
+    inset: float,
+    margin: float,
+    opening_directions: set[Side] | None = None,
+) -> tuple[CellBox, set[Side], object]:
     row, col = json_cell(node)
-    x1 = margin + col * cell_size
-    y1 = margin + row * cell_size
-    x2 = x1 + inset
-    y2 = y1 + inset
-    x3 = x1 + cell_size - inset
-    y3 = y1 + cell_size - inset
-    x4 = x1 + cell_size
-    y4 = y1 + cell_size
     directions = json_directions(node)
     if opening_directions:
         directions |= opening_directions
-
-    if node.get("layer") == "over":
-        return over_wall_segments(x1, x2, x3, x4, y1, y2, y3, y4, directions)
-    if node.get("layer") == "under":
-        return under_wall_segments(x1, x2, x3, x4, y1, y2, y3, y4, directions)
-    raise ValueError(f"Unsupported node layer: {node.get('layer')!r}")
+    return cell_box(row, col, cell_size, inset, margin), directions, node.get("layer")
 
 
-def over_passage_polygons(
-    x1: float,
-    x2: float,
-    x3: float,
-    x4: float,
-    y1: float,
-    y2: float,
-    y3: float,
-    y4: float,
+def cell_box(
+    row: int,
+    col: int,
+    cell_size: float,
+    inset: float,
+    margin: float,
+) -> CellBox:
+    x1 = margin + col * cell_size
+    y1 = margin + row * cell_size
+    return CellBox(
+        x1=x1,
+        x2=x1 + inset,
+        x3=x1 + cell_size - inset,
+        x4=x1 + cell_size,
+        y1=y1,
+        y2=y1 + inset,
+        y3=y1 + cell_size - inset,
+        y4=y1 + cell_size,
+    )
+
+
+def over_lane_polygons(
+    box: CellBox,
     directions: set[Side],
 ) -> list[tuple[Point, ...]]:
-    polygons = [rect_polygon(x2, y2, x3, y3)]
+    polygons = [rect_polygon(box.x2, box.y2, box.x3, box.y3)]
     if "north" in directions:
-        polygons.append(rect_polygon(x2, y1, x3, y2))
+        polygons.append(rect_polygon(box.x2, box.y1, box.x3, box.y2))
     if "south" in directions:
-        polygons.append(rect_polygon(x2, y3, x3, y4))
+        polygons.append(rect_polygon(box.x2, box.y3, box.x3, box.y4))
     if "west" in directions:
-        polygons.append(rect_polygon(x1, y2, x2, y3))
+        polygons.append(rect_polygon(box.x1, box.y2, box.x2, box.y3))
     if "east" in directions:
-        polygons.append(rect_polygon(x3, y2, x4, y3))
+        polygons.append(rect_polygon(box.x3, box.y2, box.x4, box.y3))
     return polygons
 
 
-def under_passage_polygons(
-    x1: float,
-    x2: float,
-    x3: float,
-    x4: float,
-    y1: float,
-    y2: float,
-    y3: float,
-    y4: float,
+def under_lane_polygons(
+    box: CellBox,
     directions: set[Side],
+    center_gap: float = 0.0,
 ) -> list[tuple[Point, ...]]:
     polygons: list[tuple[Point, ...]] = []
     has_vertical = bool(directions & {"north", "south"})
     has_horizontal = bool(directions & {"west", "east"})
     if has_vertical and has_horizontal:
-        raise ValueError(f"Under passage must not mix axes: {sorted(directions)}")
+        raise ValueError(f"Under lane must not mix axes: {sorted(directions)}")
     if "north" in directions:
-        polygons.append(rect_polygon(x2, y1, x3, y2))
+        polygons.append(rect_polygon(box.x2, box.y1, box.x3, box.y2 - center_gap))
     if "south" in directions:
-        polygons.append(rect_polygon(x2, y3, x3, y4))
+        polygons.append(rect_polygon(box.x2, box.y3 + center_gap, box.x3, box.y4))
     if "west" in directions:
-        polygons.append(rect_polygon(x1, y2, x2, y3))
+        polygons.append(rect_polygon(box.x1, box.y2, box.x2 - center_gap, box.y3))
     if "east" in directions:
-        polygons.append(rect_polygon(x3, y2, x4, y3))
+        polygons.append(rect_polygon(box.x3 + center_gap, box.y2, box.x4, box.y3))
     return polygons
 
 
@@ -1097,79 +1091,13 @@ def node_solution_polygons(
     wall_clearance: float,
 ) -> list[tuple[Point, ...]]:
     row, col = json_cell(node)
-    x1 = margin + col * cell_size
-    y1 = margin + row * cell_size
-    x2 = x1 + inset + path_inset
-    y2 = y1 + inset + path_inset
-    x3 = x1 + cell_size - inset - path_inset
-    y3 = y1 + cell_size - inset - path_inset
-    x4 = x1 + cell_size
-    y4 = y1 + cell_size
-
+    box = cell_box(row, col, cell_size, inset + path_inset, margin)
     layer = node.get("layer")
     if layer == "over":
-        return over_solution_polygons(x1, x2, x3, x4, y1, y2, y3, y4, directions)
+        return over_lane_polygons(box, directions)
     if layer == "under":
-        return under_solution_polygons(
-            x1, x2, x3, x4, y1, y2, y3, y4, directions, path_inset, wall_clearance
-        )
+        return under_lane_polygons(box, directions, path_inset + wall_clearance)
     raise ValueError(f"Unsupported node layer: {layer!r}")
-
-
-def over_solution_polygons(
-    x1: float,
-    x2: float,
-    x3: float,
-    x4: float,
-    y1: float,
-    y2: float,
-    y3: float,
-    y4: float,
-    directions: set[Side],
-) -> list[tuple[Point, ...]]:
-    polygons = [rect_polygon(x2, y2, x3, y3)]
-    if "north" in directions:
-        polygons.append(rect_polygon(x2, y1, x3, y2))
-    if "south" in directions:
-        polygons.append(rect_polygon(x2, y3, x3, y4))
-    if "west" in directions:
-        polygons.append(rect_polygon(x1, y2, x2, y3))
-    if "east" in directions:
-        polygons.append(rect_polygon(x3, y2, x4, y3))
-    return polygons
-
-
-def under_solution_polygons(
-    x1: float,
-    x2: float,
-    x3: float,
-    x4: float,
-    y1: float,
-    y2: float,
-    y3: float,
-    y4: float,
-    directions: set[Side],
-    path_inset: float,
-    wall_clearance: float,
-) -> list[tuple[Point, ...]]:
-    polygons: list[tuple[Point, ...]] = []
-    has_vertical = bool(directions & {"north", "south"})
-    has_horizontal = bool(directions & {"west", "east"})
-    if has_vertical and has_horizontal:
-        raise ValueError(f"Under solution must not mix axes: {sorted(directions)}")
-    x2_stop = x2 - path_inset - wall_clearance
-    x3_stop = x3 + path_inset + wall_clearance
-    y2_stop = y2 - path_inset - wall_clearance
-    y3_stop = y3 + path_inset + wall_clearance
-    if "north" in directions:
-        polygons.append(rect_polygon(x2, y1, x3, y2_stop))
-    if "south" in directions:
-        polygons.append(rect_polygon(x2, y3_stop, x3, y4))
-    if "west" in directions:
-        polygons.append(rect_polygon(x1, y2, x2_stop, y3))
-    if "east" in directions:
-        polygons.append(rect_polygon(x3_stop, y2, x4, y3))
-    return polygons
 
 
 def opening_solution_polygons(
@@ -1216,37 +1144,30 @@ def svg_polygon(polygon: tuple[Point, ...]) -> str:
 
 
 def over_wall_segments(
-    x1: float,
-    x2: float,
-    x3: float,
-    x4: float,
-    y1: float,
-    y2: float,
-    y3: float,
-    y4: float,
+    box: CellBox,
     directions: set[Side],
 ) -> list[Segment]:
     segments: list[Segment] = []
 
     if "north" in directions:
-        segments.extend([((x2, y1), (x2, y2)), ((x3, y1), (x3, y2))])
+        segments.extend([((box.x2, box.y1), (box.x2, box.y2)), ((box.x3, box.y1), (box.x3, box.y2))])
     else:
-        segments.append(((x2, y2), (x3, y2)))
+        segments.append(((box.x2, box.y2), (box.x3, box.y2)))
 
     if "south" in directions:
-        segments.extend([((x2, y3), (x2, y4)), ((x3, y3), (x3, y4))])
+        segments.extend([((box.x2, box.y3), (box.x2, box.y4)), ((box.x3, box.y3), (box.x3, box.y4))])
     else:
-        segments.append(((x2, y3), (x3, y3)))
+        segments.append(((box.x2, box.y3), (box.x3, box.y3)))
 
     if "west" in directions:
-        segments.extend([((x1, y2), (x2, y2)), ((x1, y3), (x2, y3))])
+        segments.extend([((box.x1, box.y2), (box.x2, box.y2)), ((box.x1, box.y3), (box.x2, box.y3))])
     else:
-        segments.append(((x2, y2), (x2, y3)))
+        segments.append(((box.x2, box.y2), (box.x2, box.y3)))
 
     if "east" in directions:
-        segments.extend([((x3, y2), (x4, y2)), ((x3, y3), (x4, y3))])
+        segments.extend([((box.x3, box.y2), (box.x4, box.y2)), ((box.x3, box.y3), (box.x4, box.y3))])
     else:
-        segments.append(((x3, y2), (x3, y3)))
+        segments.append(((box.x3, box.y2), (box.x3, box.y3)))
 
     return segments
 
@@ -1292,14 +1213,7 @@ def node_for_cell_side(cell_data: dict[str, object], side: Side) -> str:
 
 
 def under_wall_segments(
-    x1: float,
-    x2: float,
-    x3: float,
-    x4: float,
-    y1: float,
-    y2: float,
-    y3: float,
-    y4: float,
+    box: CellBox,
     directions: set[Side],
 ) -> list[Segment]:
     has_vertical = bool(directions & {"north", "south"})
@@ -1308,31 +1222,34 @@ def under_wall_segments(
         raise ValueError(f"Under node must not mix axes: {sorted(directions)}")
     if has_vertical:
         return [
-            ((x2, y1), (x2, y2)),
-            ((x3, y1), (x3, y2)),
-            ((x2, y3), (x2, y4)),
-            ((x3, y3), (x3, y4)),
+            ((box.x2, box.y1), (box.x2, box.y2)),
+            ((box.x3, box.y1), (box.x3, box.y2)),
+            ((box.x2, box.y3), (box.x2, box.y4)),
+            ((box.x3, box.y3), (box.x3, box.y4)),
         ]
     if has_horizontal:
         return [
-            ((x1, y2), (x2, y2)),
-            ((x1, y3), (x2, y3)),
-            ((x3, y2), (x4, y2)),
-            ((x3, y3), (x4, y3)),
+            ((box.x1, box.y2), (box.x2, box.y2)),
+            ((box.x1, box.y3), (box.x2, box.y3)),
+            ((box.x3, box.y2), (box.x4, box.y2)),
+            ((box.x3, box.y3), (box.x4, box.y3)),
         ]
     return []
 
 
 def json_cell(node: dict[str, object]) -> Cell:
-    cell = node.get("cell")
+    return json_cell_value(node.get("cell"), "node cell")
+
+
+def json_cell_value(value: object, label: str) -> Cell:
     if (
-        not isinstance(cell, list)
-        or len(cell) != 2
-        or not isinstance(cell[0], int)
-        or not isinstance(cell[1], int)
+        not isinstance(value, list)
+        or len(value) != 2
+        or not isinstance(value[0], int)
+        or not isinstance(value[1], int)
     ):
-        raise ValueError(f"Invalid node cell: {cell!r}")
-    return cell[0], cell[1]
+        raise ValueError(f"Invalid {label}: {value!r}")
+    return value[0], value[1]
 
 
 def json_nodes_by_id(nodes: list[object]) -> dict[str, dict[str, object]]:
@@ -1357,15 +1274,7 @@ def json_node_ref(link: dict[str, object], key: str) -> str:
 
 
 def json_opening_cell(opening: dict[str, object]) -> Cell:
-    cell = opening.get("cell")
-    if (
-        not isinstance(cell, list)
-        or len(cell) != 2
-        or not isinstance(cell[0], int)
-        or not isinstance(cell[1], int)
-    ):
-        raise ValueError(f"Invalid opening cell: {cell!r}")
-    return cell[0], cell[1]
+    return json_cell_value(opening.get("cell"), "opening cell")
 
 
 def json_opening_side(opening: dict[str, object]) -> Side:
