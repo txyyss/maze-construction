@@ -98,36 +98,22 @@ def main() -> None:
     if args.svg:
         write_svg(model, args.svg, cell_size=args.svg_cell_size)
         print(f"wrote {args.svg}")
-    if args.stl:
-        export_solid(
-            model,
-            args.stl,
-            cell_size=args.solid_cell_size,
-            wall_thickness=args.wall_thickness,
-            wall_height=args.wall_height,
-            floor_thickness=args.floor_thickness,
-            show_solution_path=args.show_solution_path,
-            solution_width=args.solution_width,
-            solution_height=args.solution_height,
-            solution_floor_gap=args.solution_floor_gap,
-            solution_end_extension=args.solution_end_extension,
-        )
-        print(f"wrote {args.stl}")
-    if args.step:
-        export_solid(
-            model,
-            args.step,
-            cell_size=args.solid_cell_size,
-            wall_thickness=args.wall_thickness,
-            wall_height=args.wall_height,
-            floor_thickness=args.floor_thickness,
-            show_solution_path=args.show_solution_path,
-            solution_width=args.solution_width,
-            solution_height=args.solution_height,
-            solution_floor_gap=args.solution_floor_gap,
-            solution_end_extension=args.solution_end_extension,
-        )
-        print(f"wrote {args.step}")
+
+    solid_options = {
+        "cell_size": args.solid_cell_size,
+        "wall_thickness": args.wall_thickness,
+        "wall_height": args.wall_height,
+        "floor_thickness": args.floor_thickness,
+        "show_solution_path": args.show_solution_path,
+        "solution_width": args.solution_width,
+        "solution_height": args.solution_height,
+        "solution_floor_gap": args.solution_floor_gap,
+        "solution_end_extension": args.solution_end_extension,
+    }
+    for solid_path in (args.stl, args.step):
+        if solid_path:
+            export_solid(model, solid_path, **solid_options)
+            print(f"wrote {solid_path}")
 
 
 if __name__ == "__main__":

@@ -3,14 +3,20 @@ from __future__ import annotations
 
 import json
 import random
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Literal
 
+from scheme_matrix import parse_scheme_int_matrix as parse_int_matrix
+
 
 Cell = tuple[int, int]
 Edge = tuple[Cell, Cell]
+GridPoint = tuple[int, int]
+GridSegment = tuple[GridPoint, GridPoint]
+Point2D = tuple[float, float]
+Point3D = tuple[float, float, float]
+Size3D = tuple[float, float, float]
 Side = Literal["north", "south", "east", "west"]
 
 TILE_DIRECTIONS: dict[int, tuple[Side, ...]] = {
@@ -112,53 +118,17 @@ class MazeModel:
 
 
 def parse_scheme_int_matrix(path: Path) -> list[list[int]]:
-    tokens = re.findall(r"\(|\)|-?\d+", path.read_text())
-    index = 0
-
-    def parse_expr() -> object:
-        nonlocal index
-        if index >= len(tokens):
-            raise ValueError("Unexpected end of Scheme list")
-        token = tokens[index]
-        index += 1
-        if token == "(":
-            result = []
-            while index < len(tokens) and tokens[index] != ")":
-                result.append(parse_expr())
-            if index >= len(tokens):
-                raise ValueError("Unclosed Scheme list")
-            index += 1
-            return result
-        if token == ")":
-            raise ValueError("Unexpected closing parenthesis")
-        return int(token)
-
-    parsed = parse_expr()
-    if index != len(tokens):
-        raise ValueError("Unexpected tokens after matrix")
-    if not isinstance(parsed, list) or not parsed:
-        raise ValueError("Expected a non-empty matrix")
-
-    matrix: list[list[int]] = []
-    width: int | None = None
-    for row in parsed:
-        if not isinstance(row, list) or not row:
-            raise ValueError("Expected every matrix row to be a non-empty list")
-        converted = [int(value) for value in row]
-        if width is None:
-            width = len(converted)
-        elif len(converted) != width:
-            raise ValueError("Expected a rectangular matrix")
-        unknown = set(converted) - set(TILE_DIRECTIONS)
-        if unknown:
-            raise ValueError(f"Unsupported tile index value(s): {sorted(unknown)}")
-        matrix.append(converted)
-    return matrix
+    return parse_int_matrix(path, TILE_DIRECTIONS)
 
 
 def normalize_edge(edge: Edge) -> Edge:
     left, right = edge
     return (left, right) if left <= right else (right, left)
+
+
+def normalize_grid_segment(segment: GridSegment) -> GridSegment:
+    start, end = segment
+    return (start, end) if start <= end else (end, start)
 
 
 def step(cell: Cell, side: Side) -> Cell:
@@ -226,8 +196,12 @@ def connected_path_neighbor(
     return neighbor
 
 
-def extract_solution_path(matrix: list[list[int]]) -> tuple[Cell, ...]:
-    entry, exit_ = find_solution_endpoints(matrix)
+def extract_solution_path(
+    matrix: list[list[int]], endpoints: tuple[Opening, Opening] | None = None
+) -> tuple[Cell, ...]:
+    entry, exit_ = (
+        endpoints if endpoints is not None else find_solution_endpoints(matrix)
+    )
     current = entry.cell
     previous: Cell | None = None
     path = [current]
@@ -312,8 +286,8 @@ def wilson_passages(
 
 def build_model(solution_file: Path, seed: int | None) -> MazeModel:
     matrix = parse_scheme_int_matrix(solution_file)
-    solution_path = extract_solution_path(matrix)
     entry, exit_ = find_solution_endpoints(matrix)
+    solution_path = extract_solution_path(matrix, (entry, exit_))
     rows = len(matrix)
     cols = len(matrix[0])
     passages = wilson_passages(rows, cols, solution_path, seed)
@@ -389,36 +363,36 @@ def is_opening(model: MazeModel, cell: Cell, side: Side) -> bool:
     return any(opening.cell == cell and opening.side == side for opening in model.openings)
 
 
-def wall_segments(model: MazeModel) -> tuple[tuple[tuple[int, int], tuple[int, int]], ...]:
+def wall_segments(model: MazeModel) -> tuple[GridSegment, ...]:
     passages = set(model.passages)
-    walls: set[tuple[tuple[int, int], tuple[int, int]]] = set()
-
-    def add_segment(start: tuple[int, int], end: tuple[int, int]) -> None:
-        walls.add((start, end) if start <= end else (end, start))
+    walls: set[GridSegment] = set()
 
     for row in range(model.rows):
         for col in range(model.cols):
             cell = (row, col)
-            sides: tuple[tuple[Side, tuple[int, int], tuple[int, int]], ...] = (
-                ("north", (col, row), (col + 1, row)),
-                ("south", (col, row + 1), (col + 1, row + 1)),
-                ("west", (col, row), (col, row + 1)),
-                ("east", (col + 1, row), (col + 1, row + 1)),
-            )
-            for side, start, end in sides:
+            for side, segment in cell_wall_segments(row, col):
                 neighbor = step(cell, side)
                 if in_bounds(model.rows, model.cols, neighbor):
                     if normalize_edge((cell, neighbor)) not in passages:
-                        add_segment(start, end)
+                        walls.add(normalize_grid_segment(segment))
                 elif not is_opening(model, cell, side):
-                    add_segment(start, end)
+                    walls.add(normalize_grid_segment(segment))
 
     return tuple(sorted(walls))
 
 
+def cell_wall_segments(row: int, col: int) -> tuple[tuple[Side, GridSegment], ...]:
+    return (
+        ("north", ((col, row), (col + 1, row))),
+        ("south", ((col, row + 1), (col + 1, row + 1))),
+        ("west", ((col, row), (col, row + 1))),
+        ("east", ((col + 1, row), (col + 1, row + 1))),
+    )
+
+
 def merged_wall_segments(
     model: MazeModel,
-) -> tuple[tuple[tuple[int, int], tuple[int, int]], ...]:
+) -> tuple[GridSegment, ...]:
     horizontal: dict[int, list[tuple[int, int]]] = {}
     vertical: dict[int, list[tuple[int, int]]] = {}
 
@@ -430,7 +404,7 @@ def merged_wall_segments(
         else:
             raise ValueError(f"Expected axis-aligned wall segment: {((x1, y1), (x2, y2))}")
 
-    merged: list[tuple[tuple[int, int], tuple[int, int]]] = []
+    merged: list[GridSegment] = []
 
     for y, intervals in horizontal.items():
         for start, end in merge_intervals(intervals):
@@ -517,47 +491,33 @@ def export_solid(
     solution_floor_gap: float = 0.5,
     solution_end_extension: float | None = None,
 ) -> None:
-    from build123d import Align, Box, Compound, Location, export_step, export_stl
+    from build123d import Compound, export_step, export_stl
 
     solids = [
-        Location((-wall_thickness / 2, -wall_thickness / 2, 0))
-        * Box(
-            model.cols * cell_size + wall_thickness,
-            model.rows * cell_size + wall_thickness,
-            floor_thickness,
-            align=(Align.MIN, Align.MIN, Align.MIN),
+        aligned_box(
+            (-wall_thickness / 2, -wall_thickness / 2, 0),
+            (
+                model.cols * cell_size + wall_thickness,
+                model.rows * cell_size + wall_thickness,
+                floor_thickness,
+            ),
         )
     ]
 
     for (x1, y1), (x2, y2) in merged_wall_segments(model):
-        if y1 == y2:
-            x = x1 * cell_size - wall_thickness / 2
-            y = grid_y_to_world(model, y1, cell_size) - wall_thickness / 2
-            solids.append(
-                Location((x, y, 0))
-                * Box(
-                    (x2 - x1) * cell_size + wall_thickness,
-                    wall_thickness,
-                    floor_thickness + wall_height,
-                    align=(Align.MIN, Align.MIN, Align.MIN),
-                )
+        start = x1 * cell_size, grid_y_to_world(model, y1, cell_size)
+        end = x2 * cell_size, grid_y_to_world(model, y2, cell_size)
+        solids.append(
+            axis_aligned_prism_between(
+                start,
+                end,
+                width=wall_thickness,
+                height=floor_thickness + wall_height,
+                z=0,
+                cap_extension=wall_thickness / 2,
+                description="wall segment",
             )
-        elif x1 == x2:
-            x = x1 * cell_size - wall_thickness / 2
-            world_y1 = grid_y_to_world(model, y1, cell_size)
-            world_y2 = grid_y_to_world(model, y2, cell_size)
-            y = min(world_y1, world_y2) - wall_thickness / 2
-            solids.append(
-                Location((x, y, 0))
-                * Box(
-                    wall_thickness,
-                    abs(world_y2 - world_y1) + wall_thickness,
-                    floor_thickness + wall_height,
-                    align=(Align.MIN, Align.MIN, Align.MIN),
-                )
-            )
-        else:
-            raise ValueError(f"Expected axis-aligned wall segment: {((x1, y1), (x2, y2))}")
+        )
 
     maze_solid = solids[0].fuse(*solids[1:]).clean().fix()
     result = maze_solid
@@ -602,8 +562,6 @@ def make_solution_path_solid(
     floor_gap: float,
     end_extension: float,
 ):
-    from build123d import Align, Box, Location
-
     if width <= 0:
         raise ValueError("Solution path width must be positive")
     if height <= 0:
@@ -625,35 +583,63 @@ def make_solution_path_solid(
     polyline = solution_overlay_points(model, cell_size, end_extension)
 
     for left, right in zip(polyline, polyline[1:]):
-        left_x, left_y = left
-        right_x, right_y = right
-
-        if left_y == right_y:
-            x = min(left_x, right_x)
-            y = left_y - width / 2
-            length = abs(right_x - left_x)
-            solids.append(
-                Location((x, y, z))
-                * Box(length, width, height, align=(Align.MIN, Align.MIN, Align.MIN))
-            )
-        elif left_x == right_x:
-            x = left_x - width / 2
-            y = min(left_y, right_y)
-            length = abs(right_y - left_y)
-            solids.append(
-                Location((x, y, z))
-                * Box(width, length, height, align=(Align.MIN, Align.MIN, Align.MIN))
-            )
-        else:
-            raise ValueError(f"Solution path has a diagonal step: {(left, right)}")
-
-    for center_x, center_y in polyline:
         solids.append(
-            Location((center_x - width / 2, center_y - width / 2, z))
-            * Box(width, width, height, align=(Align.MIN, Align.MIN, Align.MIN))
+            axis_aligned_prism_between(
+                left,
+                right,
+                width=width,
+                height=height,
+                z=z,
+                description="solution path segment",
+            )
         )
 
+    for center_x, center_y in polyline:
+        solids.append(centered_square_prism((center_x, center_y), width, height, z))
+
     return solids[0].fuse(*solids[1:]).clean().fix()
+
+
+def axis_aligned_prism_between(
+    start: Point2D,
+    end: Point2D,
+    width: float,
+    height: float,
+    z: float,
+    cap_extension: float = 0.0,
+    description: str = "segment",
+):
+    start_x, start_y = start
+    end_x, end_y = end
+    if start_y == end_y:
+        return aligned_box(
+            (min(start_x, end_x) - cap_extension, start_y - width / 2, z),
+            (abs(end_x - start_x) + 2 * cap_extension, width, height),
+        )
+    if start_x == end_x:
+        return aligned_box(
+            (start_x - width / 2, min(start_y, end_y) - cap_extension, z),
+            (width, abs(end_y - start_y) + 2 * cap_extension, height),
+        )
+    raise ValueError(f"Expected axis-aligned {description}: {(start, end)}")
+
+
+def centered_square_prism(
+    center: Point2D,
+    width: float,
+    height: float,
+    z: float,
+):
+    center_x, center_y = center
+    return aligned_box(
+        (center_x - width / 2, center_y - width / 2, z), (width, width, height)
+    )
+
+
+def aligned_box(origin: Point3D, size: Size3D):
+    from build123d import Align, Box, Location
+
+    return Location(origin) * Box(*size, align=(Align.MIN, Align.MIN, Align.MIN))
 
 
 def solution_overlay_points(
