@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Literal
 
+from maze_graph import add_undirected_edge, tree_path, validate_tree
 from scheme_matrix import parse_scheme_int_matrix as parse_int_matrix
 
 
@@ -706,7 +707,7 @@ def solve_model_path(
         raise ValueError(f"Expected exactly two maze openings, found {len(openings)}")
     start = openings[0][0]
     end = openings[1][0]
-    return graph_path(graph, start, end)
+    return tree_path(graph, start, end)
 
 
 def model_link_graph(
@@ -732,60 +733,10 @@ def model_link_graph(
         if edge in seen_edges:
             raise ValueError(f"Duplicate link: {left!r}, {right!r}")
         seen_edges.add(edge)
-        graph[left].append(right)
-        graph[right].append(left)
+        add_undirected_edge(graph, left, right)
 
-    validate_link_tree(graph, len(seen_edges))
+    validate_tree(graph, len(seen_edges))
     return graph
-
-
-def validate_link_tree(graph: dict[str, list[str]], edge_count: int) -> None:
-    if not graph:
-        raise ValueError("Model link graph is empty")
-    expected_edges = len(graph) - 1
-    if edge_count != expected_edges:
-        raise ValueError(
-            f"Expected a connected tree with {expected_edges} links, found {edge_count}"
-        )
-
-    start = next(iter(graph))
-    seen = {start}
-    stack = [start]
-    while stack:
-        current = stack.pop()
-        for neighbor in graph[current]:
-            if neighbor not in seen:
-                seen.add(neighbor)
-                stack.append(neighbor)
-    if len(seen) != len(graph):
-        raise ValueError("Model links do not form a connected tree")
-
-
-def graph_path(graph: dict[str, list[str]], start: str, end: str) -> tuple[str, ...]:
-    if start not in graph or end not in graph:
-        raise ValueError(f"Path endpoints are not in the graph: {start!r}, {end!r}")
-
-    previous: dict[str, str | None] = {start: None}
-    queue = [start]
-    for current in queue:
-        if current == end:
-            break
-        for neighbor in graph[current]:
-            if neighbor not in previous:
-                previous[neighbor] = current
-                queue.append(neighbor)
-
-    if end not in previous:
-        raise ValueError(f"No maze path connects {start!r} to {end!r}")
-
-    path = [end]
-    while path[-1] != start:
-        prior = previous[path[-1]]
-        if prior is None:
-            raise ValueError(f"No maze path connects {start!r} to {end!r}")
-        path.append(prior)
-    path.reverse()
-    return tuple(path)
 
 
 def write_svg(

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Literal
 
+from maze_graph import add_undirected_edge, tree_path, validate_tree
 from scheme_matrix import parse_scheme_int_matrix as parse_int_matrix
 
 
@@ -305,39 +306,21 @@ def build_model(solution_file: Path, seed: int | None) -> MazeModel:
 def validate_model(model: MazeModel) -> None:
     cells = {(row, col) for row in range(model.rows) for col in range(model.cols)}
     passages = set(model.passages)
-    if len(passages) != model.rows * model.cols - 1:
-        raise ValueError(
-            f"Expected {model.rows * model.cols - 1} passages, found {len(passages)}"
-        )
     for left, right in passages:
         if left not in cells or right not in cells:
             raise ValueError(f"Passage is out of bounds: {(left, right)}")
         if right not in grid_neighbors(model.rows, model.cols, left):
             raise ValueError(f"Passage does not connect adjacent cells: {(left, right)}")
 
-    graph: dict[Cell, list[Cell]] = {cell: [] for cell in cells}
-    for left, right in passages:
-        graph[left].append(right)
-        graph[right].append(left)
-
-    stack = [(0, 0)]
-    seen = set(stack)
-    while stack:
-        current = stack.pop()
-        for neighbor in graph[current]:
-            if neighbor not in seen:
-                seen.add(neighbor)
-                stack.append(neighbor)
-    if seen != cells:
-        raise ValueError("Maze passages do not form a connected spanning tree")
-
+    graph = model_passage_graph(model)
+    validate_tree(graph, len(passages))
     solve_model_path(model)
 
 
 def solve_model_path(model: MazeModel) -> tuple[Cell, ...]:
     entry, exit_ = model_openings(model)
     graph = model_passage_graph(model)
-    return graph_path(graph, entry.cell, exit_.cell)
+    return tree_path(graph, entry.cell, exit_.cell)
 
 
 def model_openings(model: MazeModel) -> tuple[Opening, Opening]:
@@ -355,38 +338,8 @@ def model_passage_graph(model: MazeModel) -> dict[Cell, list[Cell]]:
     cells = {(row, col) for row in range(model.rows) for col in range(model.cols)}
     graph: dict[Cell, list[Cell]] = {cell: [] for cell in cells}
     for left, right in model.passages:
-        if left not in graph or right not in graph:
-            raise ValueError(f"Passage is out of bounds: {(left, right)}")
-        graph[left].append(right)
-        graph[right].append(left)
+        add_undirected_edge(graph, left, right)
     return graph
-
-
-def graph_path(graph: dict[Cell, list[Cell]], start: Cell, end: Cell) -> tuple[Cell, ...]:
-    if start not in graph or end not in graph:
-        raise ValueError(f"Path endpoints are not in the graph: {start}, {end}")
-
-    previous: dict[Cell, Cell | None] = {start: None}
-    queue = [start]
-    for current in queue:
-        if current == end:
-            break
-        for neighbor in graph[current]:
-            if neighbor not in previous:
-                previous[neighbor] = current
-                queue.append(neighbor)
-
-    if end not in previous:
-        raise ValueError(f"No maze path connects {start} to {end}")
-
-    path = [end]
-    while path[-1] != start:
-        prior = previous[path[-1]]
-        if prior is None:
-            raise ValueError(f"No maze path connects {start} to {end}")
-        path.append(prior)
-    path.reverse()
-    return tuple(path)
 
 
 def write_model(model: MazeModel, path: Path) -> None:
