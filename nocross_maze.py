@@ -96,7 +96,7 @@ class MazeModel:
         )
         solution_path = tuple(
             (int(cell[0]), int(cell[1]))
-            for cell in data["solution_path"]  # type: ignore[index]
+            for cell in data.get("solution_path", [])  # type: ignore[union-attr]
         )
         openings = tuple(
             Opening(
@@ -344,9 +344,62 @@ def validate_model(model: MazeModel) -> None:
     if seen != cells:
         raise ValueError("Maze passages do not form a connected spanning tree")
 
-    for left, right in zip(model.solution_path, model.solution_path[1:]):
-        if normalize_edge((left, right)) not in passages:
-            raise ValueError(f"Solution edge is missing from passages: {(left, right)}")
+    solve_model_path(model)
+
+
+def solve_model_path(model: MazeModel) -> tuple[Cell, ...]:
+    entry, exit_ = model_openings(model)
+    graph = model_passage_graph(model)
+    return graph_path(graph, entry.cell, exit_.cell)
+
+
+def model_openings(model: MazeModel) -> tuple[Opening, Opening]:
+    if len(model.openings) != 2:
+        raise ValueError(f"Expected exactly two maze openings, found {len(model.openings)}")
+    openings_by_role = {opening.role: opening for opening in model.openings}
+    entry = openings_by_role.get("entry", model.openings[0])
+    exit_ = openings_by_role.get("exit", model.openings[-1])
+    if entry == exit_:
+        raise ValueError("Maze entry and exit openings must be distinct")
+    return entry, exit_
+
+
+def model_passage_graph(model: MazeModel) -> dict[Cell, list[Cell]]:
+    cells = {(row, col) for row in range(model.rows) for col in range(model.cols)}
+    graph: dict[Cell, list[Cell]] = {cell: [] for cell in cells}
+    for left, right in model.passages:
+        if left not in graph or right not in graph:
+            raise ValueError(f"Passage is out of bounds: {(left, right)}")
+        graph[left].append(right)
+        graph[right].append(left)
+    return graph
+
+
+def graph_path(graph: dict[Cell, list[Cell]], start: Cell, end: Cell) -> tuple[Cell, ...]:
+    if start not in graph or end not in graph:
+        raise ValueError(f"Path endpoints are not in the graph: {start}, {end}")
+
+    previous: dict[Cell, Cell | None] = {start: None}
+    queue = [start]
+    for current in queue:
+        if current == end:
+            break
+        for neighbor in graph[current]:
+            if neighbor not in previous:
+                previous[neighbor] = current
+                queue.append(neighbor)
+
+    if end not in previous:
+        raise ValueError(f"No maze path connects {start} to {end}")
+
+    path = [end]
+    while path[-1] != start:
+        prior = previous[path[-1]]
+        if prior is None:
+            raise ValueError(f"No maze path connects {start} to {end}")
+        path.append(prior)
+    path.reverse()
+    return tuple(path)
 
 
 def write_model(model: MazeModel, path: Path) -> None:
@@ -462,9 +515,10 @@ def write_svg(
             f'<line x1="{sx1:g}" y1="{sy1:g}" x2="{sx2:g}" y2="{sy2:g}" />'
         )
 
+    solution_path = solve_model_path(model)
     path_points = " ".join(
         f"{point(col + 0.5, row + 0.5)[0]:g},{point(col + 0.5, row + 0.5)[1]:g}"
-        for row, col in model.solution_path
+        for row, col in solution_path
     )
 
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="{width:g}" height="{height:g}" viewBox="0 0 {width:g} {height:g}">
@@ -645,13 +699,12 @@ def aligned_box(origin: Point3D, size: Size3D):
 def solution_overlay_points(
     model: MazeModel, cell_size: float, end_extension: float
 ) -> tuple[tuple[float, float], ...]:
+    solution_path = solve_model_path(model)
     points = [
         ((col + 0.5) * cell_size, grid_y_to_world(model, row + 0.5, cell_size))
-        for row, col in model.solution_path
+        for row, col in solution_path
     ]
-    opening_by_role = {opening.role: opening for opening in model.openings}
-    entry = opening_by_role.get("entry", model.openings[0])
-    exit_ = opening_by_role.get("exit", model.openings[-1])
+    entry, exit_ = model_openings(model)
     return (
         outside_opening_point(model, entry, cell_size, end_extension),
         *points,

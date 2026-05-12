@@ -734,7 +734,106 @@ def read_model(path: Path) -> dict[str, object]:
     data = json.loads(path.read_text())
     if data.get("schema") != "weave-tile-maze-v1":
         raise ValueError(f"Unsupported crossed maze model schema: {data.get('schema')!r}")
+    solve_model_path(data)
     return data
+
+
+def solve_model_path(
+    model: dict[str, object],
+    nodes_by_id: dict[str, dict[str, object]] | None = None,
+) -> tuple[str, ...]:
+    if nodes_by_id is None:
+        nodes = model.get("nodes")
+        if not isinstance(nodes, list):
+            raise ValueError("Model is missing a nodes list")
+        nodes_by_id = json_nodes_by_id(nodes)
+
+    graph = model_link_graph(model, nodes_by_id)
+    openings = opening_node_sides(model)
+    if len(openings) != 2:
+        raise ValueError(f"Expected exactly two maze openings, found {len(openings)}")
+    start = openings[0][0]
+    end = openings[1][0]
+    return graph_path(graph, start, end)
+
+
+def model_link_graph(
+    model: dict[str, object],
+    nodes_by_id: dict[str, dict[str, object]],
+) -> dict[str, list[str]]:
+    graph: dict[str, list[str]] = {node_id_value: [] for node_id_value in nodes_by_id}
+    links = model.get("links")
+    if not isinstance(links, list):
+        raise ValueError("Model is missing a links list")
+
+    seen_edges: set[tuple[str, str]] = set()
+    for link in links:
+        if not isinstance(link, dict):
+            raise ValueError("Model contains a non-object link")
+        left = json_node_ref(link, "from")
+        right = json_node_ref(link, "to")
+        if left == right:
+            raise ValueError(f"Self link is not allowed: {left!r}")
+        if left not in graph or right not in graph:
+            raise ValueError(f"Link references an unknown node: {left!r}, {right!r}")
+        edge = tuple(sorted((left, right)))
+        if edge in seen_edges:
+            raise ValueError(f"Duplicate link: {left!r}, {right!r}")
+        seen_edges.add(edge)
+        graph[left].append(right)
+        graph[right].append(left)
+
+    validate_link_tree(graph, len(seen_edges))
+    return graph
+
+
+def validate_link_tree(graph: dict[str, list[str]], edge_count: int) -> None:
+    if not graph:
+        raise ValueError("Model link graph is empty")
+    expected_edges = len(graph) - 1
+    if edge_count != expected_edges:
+        raise ValueError(
+            f"Expected a connected tree with {expected_edges} links, found {edge_count}"
+        )
+
+    start = next(iter(graph))
+    seen = {start}
+    stack = [start]
+    while stack:
+        current = stack.pop()
+        for neighbor in graph[current]:
+            if neighbor not in seen:
+                seen.add(neighbor)
+                stack.append(neighbor)
+    if len(seen) != len(graph):
+        raise ValueError("Model links do not form a connected tree")
+
+
+def graph_path(graph: dict[str, list[str]], start: str, end: str) -> tuple[str, ...]:
+    if start not in graph or end not in graph:
+        raise ValueError(f"Path endpoints are not in the graph: {start!r}, {end!r}")
+
+    previous: dict[str, str | None] = {start: None}
+    queue = [start]
+    for current in queue:
+        if current == end:
+            break
+        for neighbor in graph[current]:
+            if neighbor not in previous:
+                previous[neighbor] = current
+                queue.append(neighbor)
+
+    if end not in previous:
+        raise ValueError(f"No maze path connects {start!r} to {end!r}")
+
+    path = [end]
+    while path[-1] != start:
+        prior = previous[path[-1]]
+        if prior is None:
+            raise ValueError(f"No maze path connects {start!r} to {end!r}")
+        path.append(prior)
+    path.reverse()
+    return tuple(path)
 
 
 def write_svg(
@@ -984,43 +1083,44 @@ def solution_directions_by_node(
     nodes_by_id: dict[str, dict[str, object]],
 ) -> dict[str, set[Side]]:
     directions_by_node: dict[str, set[Side]] = {}
-    fixed_links = model.get("fixed_links", [])
-    if not isinstance(fixed_links, list):
-        raise ValueError("Model fixed_links must be a list")
 
-    for link in fixed_links:
-        if not isinstance(link, dict):
-            raise ValueError("Model contains a non-object fixed link")
-        left = json_node_ref(link, "from")
-        right = json_node_ref(link, "to")
-        if left not in nodes_by_id or right not in nodes_by_id:
-            raise ValueError(f"Fixed link references an unknown node: {left!r}, {right!r}")
+    path = solve_model_path(model, nodes_by_id)
+    for left, right in zip(path, path[1:]):
         side = direction_between(nodes_by_id[left], nodes_by_id[right])
         directions_by_node.setdefault(left, set()).add(side)
         directions_by_node.setdefault(right, set()).add(OPPOSITE_SIDE[side])
 
+    for node, side in opening_node_sides(model):
+        if node not in nodes_by_id:
+            raise ValueError(f"Opening references an unknown node: {node!r}")
+        directions_by_node.setdefault(node, set()).add(side)
+
+    return directions_by_node
+
+
+def opening_node_sides(model: dict[str, object]) -> list[tuple[str, Side]]:
     openings = model.get("openings", [])
     if not isinstance(openings, list):
         raise ValueError("Model openings must be a list")
-    if openings:
-        cells = model.get("cells")
-        if not isinstance(cells, list):
-            raise ValueError("Model with openings is missing a cells list")
-        for opening in openings:
-            if not isinstance(opening, dict):
-                raise ValueError("Model contains a non-object opening")
-            cell = json_opening_cell(opening)
-            side = json_opening_side(opening)
-            row, col = cell
-            cell_data = cells[row][col]
-            if not isinstance(cell_data, dict):
-                raise ValueError(f"Invalid cell data at opening: {cell!r}")
-            node = node_for_cell_side(cell_data, side)
-            if node not in nodes_by_id:
-                raise ValueError(f"Opening references an unknown node: {node!r}")
-            directions_by_node.setdefault(node, set()).add(side)
+    if not openings:
+        return []
 
-    return directions_by_node
+    cells = model.get("cells")
+    if not isinstance(cells, list):
+        raise ValueError("Model with openings is missing a cells list")
+
+    result: list[tuple[str, Side]] = []
+    for opening in openings:
+        if not isinstance(opening, dict):
+            raise ValueError("Model contains a non-object opening")
+        cell = json_opening_cell(opening)
+        side = json_opening_side(opening)
+        row, col = cell
+        cell_data = cells[row][col]
+        if not isinstance(cell_data, dict):
+            raise ValueError(f"Invalid cell data at opening: {cell!r}")
+        result.append((node_for_cell_side(cell_data, side), side))
+    return result
 
 
 def direction_between(
@@ -1133,27 +1233,8 @@ def over_wall_segments(
 
 
 def opening_directions_by_node(model: dict[str, object]) -> dict[str, set[Side]]:
-    openings = model.get("openings", [])
-    if not isinstance(openings, list):
-        raise ValueError("Model openings must be a list")
-    if not openings:
-        return {}
-
-    cells = model.get("cells")
-    if not isinstance(cells, list):
-        raise ValueError("Model with openings is missing a cells list")
-
     result: dict[str, set[Side]] = {}
-    for opening in openings:
-        if not isinstance(opening, dict):
-            raise ValueError("Model contains a non-object opening")
-        cell = json_opening_cell(opening)
-        side = json_opening_side(opening)
-        row, col = cell
-        cell_data = cells[row][col]
-        if not isinstance(cell_data, dict):
-            raise ValueError(f"Invalid cell data at opening: {cell!r}")
-        node = node_for_cell_side(cell_data, side)
+    for node, side in opening_node_sides(model):
         result.setdefault(node, set()).add(side)
     return result
 
