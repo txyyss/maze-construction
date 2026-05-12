@@ -110,11 +110,9 @@ class UnionFind:
 class CrossedTileModel:
     rows: int
     cols: int
-    tile_codes: tuple[tuple[int, ...], ...]
     cells: tuple[tuple[dict[str, object], ...], ...]
     nodes: tuple[dict[str, object], ...]
     links: tuple[dict[str, object], ...]
-    fixed_links: tuple[dict[str, object], ...]
     crossings: tuple[dict[str, object], ...]
     openings: tuple[dict[str, object], ...]
     algorithm: dict[str, object]
@@ -122,14 +120,11 @@ class CrossedTileModel:
 
     def to_json_dict(self) -> dict[str, object]:
         return {
-            "schema": "weave-tile-maze-v1",
             "rows": self.rows,
             "cols": self.cols,
-            "tile_codes": [list(row) for row in self.tile_codes],
             "cells": [[dict(cell) for cell in row] for row in self.cells],
             "nodes": [dict(node) for node in self.nodes],
             "links": [dict(link) for link in self.links],
-            "fixed_links": [dict(link) for link in self.fixed_links],
             "crossings": [dict(crossing) for crossing in self.crossings],
             "openings": [dict(opening) for opening in self.openings],
             "algorithm": self.algorithm,
@@ -156,15 +151,14 @@ def build_model(
     crossing_sources: dict[str, str] = {}
     candidates = initial_kruskal_candidates(rows, cols)
     uf = UnionFind.from_nodes(nodes)
-    fixed_links: list[dict[str, object]] = []
     openings = find_openings(matrix)
     solution_path = find_solution_path(matrix)
-    path_neighbor_pairs = partition_path(solution_path)
+    path_neighbor_pairs = list(zip(solution_path, solution_path[1:]))
 
     for row in range(rows):
         for col in range(cols):
             if matrix[row][col] == 7:
-                crossing_links = add_crossing(
+                add_crossing(
                     row,
                     col,
                     choose_crossing_over(crossing_mode, rng),
@@ -177,7 +171,6 @@ def build_model(
                     require_unlinked=True,
                     require_success=True,
                 )
-                fixed_links.extend(crossing_links)
                 cell = (row, col)
                 path_neighbor_pairs = [
                     pair
@@ -185,9 +178,7 @@ def build_model(
                     if cell not in pair
                 ]
 
-    fixed_links.extend(
-        add_fixed_path_links(path_neighbor_pairs, nodes, uf)
-    )
+    add_fixed_path_links(path_neighbor_pairs, nodes, uf)
 
     for row, col in solution_path:
         add_path_crossing(row, col, "vertical", nodes, crossing_axes, crossing_sources, uf, candidates)
@@ -199,24 +190,21 @@ def build_model(
     for left, right in candidates:
         merge_nodes(nodes, uf, left, right, require_merge=False)
 
-    cells, crossings = build_cells(rows, cols, matrix, nodes, crossing_axes, crossing_sources)
+    cells, crossings = build_cells(rows, cols, nodes, crossing_axes, crossing_sources)
     links = serialize_links(nodes)
 
     return CrossedTileModel(
         rows=rows,
         cols=cols,
-        tile_codes=tuple(tuple(row) for row in matrix),
         cells=tuple(tuple(row) for row in cells),
         nodes=tuple(serialize_node(node, nodes) for node in sorted(nodes.values(), key=node_sort_key)),
         links=tuple(links),
-        fixed_links=tuple(fixed_links),
         crossings=tuple(crossings),
         openings=tuple(openings),
         algorithm={
             "name": "weave-kruskal",
             "seed": seed,
             "crossing_mode": crossing_mode,
-            "solution_path_cells": len(solution_path),
         },
         source={"tile_file": str(solution_file)},
     )
@@ -314,28 +302,15 @@ def next_solution_direction(code: int, incoming: Side) -> Side:
         raise ValueError(f"Tile {code} cannot continue from direction {incoming}") from exc
 
 
-def partition_path(path: list[Cell]) -> list[tuple[Cell, Cell]]:
-    return list(zip(path, path[1:]))
-
-
 def add_fixed_path_links(
     path_neighbor_pairs: list[tuple[Cell, Cell]],
     nodes: dict[str, Node],
     uf: UnionFind,
-) -> list[dict[str, object]]:
-    fixed_links: list[dict[str, object]] = []
+) -> None:
     for left_cell, right_cell in path_neighbor_pairs:
         left = node_id("over", left_cell[0], left_cell[1])
         right = node_id("over", right_cell[0], right_cell[1])
         merge_nodes(nodes, uf, left, right, require_merge=True)
-        fixed_links.append(
-            {
-                "from": left,
-                "to": right,
-                "cells": [list(left_cell), list(right_cell)],
-            }
-        )
-    return fixed_links
 
 
 def add_crossing(
@@ -351,11 +326,11 @@ def add_crossing(
     *,
     require_unlinked: bool,
     require_success: bool = False,
-) -> list[dict[str, object]]:
+) -> None:
     if not can_place_crossing(row, col, nodes, crossing_axes, uf, require_unlinked):
         if require_success:
             raise ValueError(f"Could not place required crossing at {(row, col)}")
-        return []
+        return
 
     over = node_id("over", row, col)
     under = node_id("under", row, col)
@@ -365,18 +340,8 @@ def add_crossing(
     crossing_sources[over] = source
     remove_candidate_edges_incident(candidates, over)
 
-    fixed_links: list[dict[str, object]] = []
     for left, right in crossing_edges(row, col, over_axis, under):
         merge_nodes(nodes, uf, left, right, require_merge=True)
-        if source == "source-tile":
-            fixed_links.append(
-                {
-                    "from": left,
-                    "to": right,
-                    "cells": [list(json_cell_from_id(left)), list(json_cell_from_id(right))],
-                }
-            )
-    return fixed_links
 
 
 def can_place_crossing(
@@ -547,11 +512,6 @@ def remove_candidate_edges_incident(candidates: list[tuple[str, str]], node: str
     ]
 
 
-def json_cell_from_id(value: str) -> Cell:
-    _, row, col = value.split(":")
-    return int(row), int(col)
-
-
 def link_nodes(nodes: dict[str, Node], left: str, right: str) -> None:
     nodes[left].links.add(right)
     nodes[right].links.add(left)
@@ -560,7 +520,6 @@ def link_nodes(nodes: dict[str, Node], left: str, right: str) -> None:
 def build_cells(
     rows: int,
     cols: int,
-    matrix: list[list[int]],
     nodes: dict[str, Node],
     crossing_axes: dict[str, Axis],
     crossing_sources: dict[str, str],
@@ -575,7 +534,6 @@ def build_cells(
             over_dirs = node_directions(over_node, nodes)
             cell: dict[str, object] = {
                 "cell": [row, col],
-                "source_code": matrix[row][col],
                 "over": {
                     "node": over_id,
                     "tile": tile_name(over_dirs),
@@ -722,18 +680,12 @@ def node_id(layer: str, row: int, col: int) -> str:
     return f"{prefix}:{row}:{col}"
 
 
-def normalize_cell_edge(left: Cell, right: Cell) -> tuple[Cell, Cell]:
-    return (left, right) if left <= right else (right, left)
-
-
 def write_model(model: CrossedTileModel, path: Path) -> None:
     path.write_text(json.dumps(model.to_json_dict(), indent=2) + "\n")
 
 
 def read_model(path: Path) -> dict[str, object]:
     data = json.loads(path.read_text())
-    if data.get("schema") != "weave-tile-maze-v1":
-        raise ValueError(f"Unsupported crossed maze model schema: {data.get('schema')!r}")
     solve_model_path(data)
     return data
 

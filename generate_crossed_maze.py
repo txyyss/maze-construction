@@ -25,7 +25,7 @@ def main() -> None:
         "--output",
         type=Path,
         required=True,
-        help="Output weave-tile-maze-v1 JSON model path",
+        help="Output JSON weave topology model path",
     )
     parser.add_argument(
         "--seed",

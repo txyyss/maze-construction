@@ -4,7 +4,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from nocross_maze import build_model, write_model
+from nocross_maze import build_model, solve_model_path, write_model
 
 
 def main() -> None:
@@ -24,7 +24,7 @@ def main() -> None:
         "--output",
         type=Path,
         required=True,
-        help="Output orthogonal-maze-v1 JSON model path",
+        help="Output JSON maze model path",
     )
     parser.add_argument(
         "--seed",
@@ -36,9 +36,10 @@ def main() -> None:
 
     model = build_model(args.solution_file, args.seed)
     write_model(model, args.output)
+    solution_path = solve_model_path(model)
     print(
         f"wrote {args.output}: {model.rows}x{model.cols}, "
-        f"{len(model.passages)} passages, solution length {len(model.solution_path)}"
+        f"{len(model.passages)} passages, solution length {len(solution_path)}"
     )
 
 

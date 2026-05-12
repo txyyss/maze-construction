@@ -56,14 +56,12 @@ class MazeModel:
     rows: int
     cols: int
     passages: tuple[Edge, ...]
-    solution_path: tuple[Cell, ...]
     openings: tuple[Opening, ...]
     algorithm: dict[str, object]
     source: dict[str, object]
 
     def to_json_dict(self) -> dict[str, object]:
         return {
-            "schema": "orthogonal-maze-v1",
             "cells": "full-rectangular-grid",
             "rows": self.rows,
             "cols": self.cols,
@@ -71,7 +69,6 @@ class MazeModel:
                 [[left[0], left[1]], [right[0], right[1]]]
                 for left, right in self.passages
             ],
-            "solution_path": [[row, col] for row, col in self.solution_path],
             "openings": [
                 {
                     "role": opening.role,
@@ -86,17 +83,9 @@ class MazeModel:
 
     @classmethod
     def from_json_dict(cls, data: dict[str, object]) -> "MazeModel":
-        schema = data.get("schema")
-        if schema != "orthogonal-maze-v1":
-            raise ValueError(f"Unsupported maze schema: {schema!r}")
-
         passages = tuple(
             normalize_edge((tuple(edge[0]), tuple(edge[1])))  # type: ignore[arg-type]
             for edge in data["passages"]  # type: ignore[index]
-        )
-        solution_path = tuple(
-            (int(cell[0]), int(cell[1]))
-            for cell in data.get("solution_path", [])  # type: ignore[union-attr]
         )
         openings = tuple(
             Opening(
@@ -110,7 +99,6 @@ class MazeModel:
             rows=int(data["rows"]),
             cols=int(data["cols"]),
             passages=tuple(sorted(set(passages))),
-            solution_path=solution_path,
             openings=openings,
             algorithm=dict(data.get("algorithm", {})),  # type: ignore[arg-type]
             source=dict(data.get("source", {})),  # type: ignore[arg-type]
@@ -295,7 +283,6 @@ def build_model(solution_file: Path, seed: int | None) -> MazeModel:
         rows=rows,
         cols=cols,
         passages=passages,
-        solution_path=solution_path,
         openings=(entry, exit_),
         algorithm={"name": "wilson", "seed": seed},
         source={
@@ -486,14 +473,6 @@ def merge_intervals(intervals: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return result
 
 
-def wall_joint_points(model: MazeModel) -> tuple[tuple[int, int], ...]:
-    points = set()
-    for start, end in merged_wall_segments(model):
-        points.add(start)
-        points.add(end)
-    return tuple(sorted(points))
-
-
 def write_svg(
     model: MazeModel,
     path: Path,
@@ -523,7 +502,7 @@ def write_svg(
 
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="{width:g}" height="{height:g}" viewBox="0 0 {width:g} {height:g}">
   <rect width="100%" height="100%" fill="white" />
-  <polyline points="{path_points}" fill="none" stroke="#d33" stroke-width="{max(2.0, cell_size * 0.22):g}" stroke-linecap="round" stroke-linejoin="round" opacity="0.75" />
+  <polyline points="{path_points}" fill="none" stroke="#d71920" stroke-width="{max(2.0, cell_size * 0.22):g}" stroke-linecap="round" stroke-linejoin="round" opacity="0.75" />
   <g stroke="black" stroke-width="{wall_width:g}" stroke-linecap="square">
     {"".join(wall_lines)}
   </g>
