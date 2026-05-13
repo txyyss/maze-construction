@@ -6,7 +6,15 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Literal
 
-from crossed_maze import Side, opening_node_sides, read_model, solve_model_path
+from crossed_maze import (
+    Side,
+    json_cell,
+    json_node_ref,
+    json_nodes_by_id,
+    opening_node_sides,
+    read_model,
+    solve_model_path,
+)
 
 
 Point2D = tuple[float, float]
@@ -248,7 +256,8 @@ def export_crossed_solid(
 
     heights = model_heights(model)
     validate_bridge_clearance(model, options)
-    nodes_by_id = {str(node["id"]): node for node in nodes if isinstance(node, dict)}
+    nodes_by_id = json_nodes_by_id(nodes)
+    validate_height_coverage(nodes_by_id, heights)
     crossing_over_nodes = crossing_node_set(model, "over_node")
 
     maze_shapes: list[tuple[object, SpatialKey | None]] = []
@@ -285,8 +294,10 @@ def export_crossed_solid(
     for link in links:
         if not isinstance(link, dict):
             raise ValueError("Model contains a non-object link")
-        left = str(link["from"])
-        right = str(link["to"])
+        left = json_node_ref(link, "from")
+        right = json_node_ref(link, "to")
+        if left not in nodes_by_id or right not in nodes_by_id:
+            raise ValueError(f"Link references an unknown node: {left!r}, {right!r}")
         key = link_spatial_key(nodes_by_id[left], nodes_by_id[right])
         for shape in link_solids(
             nodes_by_id[left],
@@ -407,17 +418,26 @@ def clean_fuse_result(shape: object):
 def model_heights(model: dict[str, object]) -> dict[str, int]:
     height_plan = model.get("height_plan")
     if not isinstance(height_plan, dict):
-        raise ValueError("Model is missing height_plan; run plan_crossed_heights.py first")
+        raise ValueError("Model is missing height_plan; regenerate it with generate_crossed_maze.py")
     heights = height_plan.get("heights")
     if not isinstance(heights, dict):
         raise ValueError("height_plan is missing a heights object")
     return {str(node_id): int(height) for node_id, height in heights.items()}
 
 
+def validate_height_coverage(
+    nodes_by_id: dict[str, dict[str, object]],
+    heights: dict[str, int],
+) -> None:
+    missing = sorted(set(nodes_by_id) - set(heights))
+    if missing:
+        raise ValueError(f"height_plan is missing heights for nodes: {missing[:5]!r}")
+
+
 def validate_bridge_clearance(model: dict[str, object], options: SolidOptions) -> None:
     height_plan = model.get("height_plan")
     if not isinstance(height_plan, dict):
-        raise ValueError("Model is missing height_plan; run plan_crossed_heights.py first")
+        raise ValueError("Model is missing height_plan; regenerate it with generate_crossed_maze.py")
     parameters = height_plan.get("parameters")
     if not isinstance(parameters, dict):
         raise ValueError("height_plan is missing a parameters object")
@@ -446,17 +466,15 @@ def crossing_node_set(model: dict[str, object], key: str) -> set[str]:
     for crossing in crossings:
         if not isinstance(crossing, dict):
             raise ValueError("Model contains a non-object crossing")
-        result.add(str(crossing[key]))
+        node = crossing.get(key)
+        if not isinstance(node, str):
+            raise ValueError(f"Invalid crossing {key}: {node!r}")
+        result.add(node)
     return result
 
 
 def node_cell(node: dict[str, object]) -> tuple[int, int]:
-    cell = node.get("cell")
-    if not isinstance(cell, list) or len(cell) != 2:
-        raise ValueError(f"Invalid node cell: {node!r}")
-    row = int(cell[0])
-    col = int(cell[1])
-    return row, col
+    return json_cell(node)
 
 
 def node_spatial_key(node: dict[str, object]) -> SpatialKey:
@@ -555,8 +573,6 @@ def solution_ribbon(
     rows: int,
     options: SolidOptions,
 ):
-    from build123d import Compound
-
     path = solve_model_path(model, nodes_by_id)
     parts = []
     for node_id in path:

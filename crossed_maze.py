@@ -334,11 +334,16 @@ def add_crossing(
         return
 
     over = node_id("over", row, col)
-    under = node_id("under", row, col)
-    nodes[under] = Node(row=row, col=col, layer="under")
-    uf.add(under)
-    crossing_axes[over] = over_axis
-    crossing_sources[over] = source
+    under = add_under_node(
+        row,
+        col,
+        nodes,
+        crossing_axes,
+        crossing_sources,
+        uf,
+        over_axis,
+        source,
+    )
     remove_candidate_edges_incident(candidates, over)
 
     for left, right in crossing_edges(row, col, over_axis, under):
@@ -679,10 +684,6 @@ def in_bounds(rows: int, cols: int, cell: Cell) -> bool:
 def node_id(layer: str, row: int, col: int) -> str:
     prefix = "o" if layer == "over" else "u"
     return f"{prefix}:{row}:{col}"
-
-
-def write_model(model: CrossedTileModel, path: Path) -> None:
-    path.write_text(json.dumps(model.to_json_dict(), indent=2) + "\n")
 
 
 def read_model(path: Path) -> dict[str, object]:

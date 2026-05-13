@@ -2,17 +2,19 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 
-from crossed_maze import build_model, write_model
+from crossed_height_plan import HeightPlanOptions, plan_heights
+from crossed_maze import build_model
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
             "Generate a basic weave/crossed tile maze model from a Scheme-style "
-            "tile solution. Cross tiles are concretized as horizontal-over or "
-            "vertical-over."
+            "tile solution and embed a dynamic-programming height plan. Cross "
+            "tiles are concretized as horizontal-over or vertical-over."
         )
     )
     parser.add_argument(
@@ -42,13 +44,36 @@ def main() -> None:
             "or all vertical-over (default: random)"
         ),
     )
+    parser.add_argument(
+        "--clearance-levels",
+        type=int,
+        default=1,
+        help="Required empty vertical levels below each bridge (default: 1)",
+    )
+    parser.add_argument(
+        "--bridge-thickness-levels",
+        type=int,
+        default=1,
+        help="Required bridge slab thickness in height levels (default: 1)",
+    )
     args = parser.parse_args()
 
     model = build_model(args.solution_file, args.seed, args.crossing_mode)
-    write_model(model, args.output)
+    model_json = model.to_json_dict()
+    model_json["height_plan"] = plan_heights(
+        model_json,
+        HeightPlanOptions(
+            clearance_levels=args.clearance_levels,
+            bridge_thickness_levels=args.bridge_thickness_levels,
+        ),
+    )
+    args.output.write_text(json.dumps(model_json, indent=2) + "\n")
+
+    objective = model_json["height_plan"]["objective"]
     print(
         f"wrote {args.output}: {model.rows}x{model.cols}, "
-        f"{len(model.crossings)} crossings"
+        f"{len(model.crossings)} crossings, max height {objective['max_height']}, "
+        f"total step {objective['total_step']}"
     )
 
 
