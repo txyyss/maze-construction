@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Literal
 
-from maze_graph import add_undirected_edge, tree_path, validate_tree
-from scheme_matrix import parse_scheme_int_matrix as parse_int_matrix
+from core.maze_graph import add_undirected_edge, tree_path, validate_tree
+from core.scheme_matrix import parse_scheme_int_matrix as parse_int_matrix
 
 
 Cell = tuple[int, int]

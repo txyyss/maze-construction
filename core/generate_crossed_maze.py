@@ -3,10 +3,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
-from crossed_height_plan import HeightPlanOptions, plan_heights
-from crossed_maze import build_model
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from core.crossed_height_plan import HeightPlanOptions, plan_heights
+from core.crossed_maze import build_model
 
 
 def main() -> None:

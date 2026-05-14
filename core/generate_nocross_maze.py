@@ -2,16 +2,21 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
-from nocross_maze import build_model, solve_model_path, write_model
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from core.nocross_maze import build_model, solve_model_path, write_model
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
             "Generate a fixed no-crossing Wilson maze model from a Scheme-style "
-            "tile solution. Rendering is done separately by render_nocross_maze.py."
+            "tile solution. Rendering is done separately by "
+            "python -m render.render_nocross_maze."
         )
     )
     parser.add_argument(

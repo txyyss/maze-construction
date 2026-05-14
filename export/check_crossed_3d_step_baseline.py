@@ -9,6 +9,7 @@ from pathlib import Path
 
 
 STEP_TIMESTAMP_RE = re.compile(rb"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
+DEFAULT_BASELINE = Path(__file__).with_name("crossed_3d_step_baseline.sha256")
 
 
 def main() -> None:
@@ -21,8 +22,8 @@ def main() -> None:
     parser.add_argument(
         "--baseline",
         type=Path,
-        default=Path("crossed_3d_step_baseline.sha256"),
-        help="Baseline file with normalized SHA256 hashes (default: crossed_3d_step_baseline.sha256)",
+        default=DEFAULT_BASELINE,
+        help="Baseline file with normalized SHA256 hashes (default: export/crossed_3d_step_baseline.sha256)",
     )
     parser.add_argument(
         "--step-dir",

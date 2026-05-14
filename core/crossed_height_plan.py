@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from crossed_maze import Cell, json_cell_value, json_node_ref, json_nodes_by_id
+from core.crossed_maze import Cell, json_cell_value, json_node_ref, json_nodes_by_id
 
 
 @dataclass(frozen=True)

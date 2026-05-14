@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from crossed_maze import (
+from core.crossed_maze import (
     Side,
     json_cell,
     json_node_ref,
@@ -300,7 +300,10 @@ def build_solution_ribbon_primitives(
 def model_heights(model: dict[str, object]) -> dict[str, int]:
     height_plan = model.get("height_plan")
     if not isinstance(height_plan, dict):
-        raise ValueError("Model is missing height_plan; regenerate it with generate_crossed_maze.py")
+        raise ValueError(
+            "Model is missing height_plan; regenerate it with "
+            "python -m core.generate_crossed_maze"
+        )
     heights = height_plan.get("heights")
     if not isinstance(heights, dict):
         raise ValueError("height_plan is missing a heights object")
@@ -324,7 +327,10 @@ def validate_bridge_clearance(
 ) -> None:
     height_plan = model.get("height_plan")
     if not isinstance(height_plan, dict):
-        raise ValueError("Model is missing height_plan; regenerate it with generate_crossed_maze.py")
+        raise ValueError(
+            "Model is missing height_plan; regenerate it with "
+            "python -m core.generate_crossed_maze"
+        )
     parameters = height_plan.get("parameters")
     if not isinstance(parameters, dict):
         raise ValueError("height_plan is missing a parameters object")

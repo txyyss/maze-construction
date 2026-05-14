@@ -2,11 +2,16 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Literal
 
-from crossed_3d_plan import (
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from core.crossed_maze import read_model
+from export.crossed_3d_plan import (
     BoxPrimitive,
     Crossed3DOptions,
     Crossed3DPlan,
@@ -16,7 +21,6 @@ from crossed_3d_plan import (
     SpatialKey,
     build_crossed_3d_plan,
 )
-from crossed_maze import read_model
 
 
 Point2D = tuple[float, float]

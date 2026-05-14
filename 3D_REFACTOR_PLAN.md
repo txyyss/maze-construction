@@ -23,7 +23,7 @@ Do not make STEP, Blender, and Godot independently reinterpret the maze geometry
 Instead, keep the common 3D layout rules in a small library module:
 
 ```text
-crossed_3d_plan.py
+export/crossed_3d_plan.py
 ```
 
 This module should not import `build123d`, Blender, or Godot APIs.
@@ -52,13 +52,13 @@ This layer should stay independent of 2D rendering, STEP export, Blender, and Go
 
 ### 2. Backend-Independent 3D Plan
 
-New planned module:
+Current module:
 
 ```text
-crossed_3d_plan.py
+export/crossed_3d_plan.py
 ```
 
-Likely contents:
+Contents:
 
 - 3D options such as `cell_size`, `lane_width`, `base_height`, `level_height`, `stair_segments`, `solution_width`, `solution_lift`.
 - Coordinate helpers such as node center, link endpoints, top height, and connector bottom height.
@@ -82,7 +82,7 @@ The output should remain compact and semantic. It should not become a generic me
 Existing STEP/STL backend:
 
 ```text
-render_crossed_maze_3d.py
+export/render_crossed_maze_3d.py
 ```
 
 Future role:
@@ -94,7 +94,7 @@ Future role:
 Existing Blender script:
 
 ```text
-make_blender_maze_scene.py
+export/make_blender_maze_scene.py
 ```
 
 Role:
@@ -143,44 +143,49 @@ The STEP exporter writes a timestamp into the STEP header, so raw file hashes ar
 not stable between runs. Use:
 
 ```text
-python check_crossed_3d_step_baseline.py
+python -m export.check_crossed_3d_step_baseline
 ```
 
 or, for newly generated files in another directory:
 
 ```text
-python check_crossed_3d_step_baseline.py --step-dir /path/to/steps
+python -m export.check_crossed_3d_step_baseline --step-dir /path/to/steps
 ```
 
 The checker normalizes the timestamp before computing SHA256.
 
 ## Suggested Migration Order
 
-1. Extract option/coordinate/validation helpers from `render_crossed_maze_3d.py`. Done.
+1. Extract option/coordinate/validation helpers from `export/render_crossed_maze_3d.py`. Done.
 2. Add dataclasses for the backend-independent 3D plan. Done.
-3. Make `render_crossed_maze_3d.py` build STEP/STL from the plan. Done.
+3. Make `export/render_crossed_maze_3d.py` build STEP/STL from the plan. Done.
 4. Verify existing STEP/STL outputs still behave the same. STEP baseline checking is in place.
 5. Add Godot prototype under `Maze/godot/`, using the same plan semantics.
 
-Avoid a large directory reshuffle until the shared 3D plan is stable.
-
-Potential later layout:
+Current layout:
 
 ```text
 Maze/
   core/
+    crossed_maze.py
+    crossed_height_plan.py
+    generate_crossed_maze.py
+    generate_nocross_maze.py
+    maze_graph.py
+    nocross_maze.py
+    scheme_matrix.py
   render/
+    render_crossed_maze.py
+    render_nocross_maze.py
   export/
+    check_crossed_3d_step_baseline.py
+    convert_step_to_stl.py
+    crossed_3d_plan.py
+    crossed_3d_step_baseline.sha256
+    make_blender_maze_scene.py
+    render_crossed_maze_3d.py
   godot/
   examples/
-```
-
-For now, keep changes smaller:
-
-```text
-Maze/
-  crossed_3d_plan.py
-  render_crossed_maze_3d.py
-  make_blender_maze_scene.py
-  godot/
+    crossed/
+    nocross/
 ```
