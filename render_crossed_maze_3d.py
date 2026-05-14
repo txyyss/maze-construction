@@ -47,6 +47,18 @@ def main() -> None:
     )
     parser.add_argument("--step", type=Path, help="Write a 3D STEP rendering")
     parser.add_argument("--stl", type=Path, help="Write a 3D STL rendering")
+    parser.add_argument("--maze-step", type=Path, help="Write only the maze body to STEP")
+    parser.add_argument("--maze-stl", type=Path, help="Write only the maze body to STL")
+    parser.add_argument(
+        "--solution-step",
+        type=Path,
+        help="Write only the raised solution ribbon to STEP",
+    )
+    parser.add_argument(
+        "--solution-stl",
+        type=Path,
+        help="Write only the raised solution ribbon to STL",
+    )
     parser.add_argument(
         "--solid-cell-size",
         type=float,
@@ -138,8 +150,19 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    if not args.step and not args.stl:
-        parser.error("Specify at least one output: --step or --stl")
+    output_paths = (
+        args.step,
+        args.stl,
+        args.maze_step,
+        args.maze_stl,
+        args.solution_step,
+        args.solution_stl,
+    )
+    if not any(output_paths):
+        parser.error(
+            "Specify at least one output: --step, --stl, --maze-step, "
+            "--maze-stl, --solution-step, or --solution-stl"
+        )
 
     model = read_model(args.model_file)
     options = SolidOptions(
@@ -167,6 +190,13 @@ def main() -> None:
             continue
         export_crossed_solid(model, path, options, output_kind)
         print(f"wrote {path}")
+
+    export_crossed_parts(
+        model,
+        options,
+        maze_outputs=((args.maze_step, "step"), (args.maze_stl, "stl")),
+        solution_outputs=((args.solution_step, "step"), (args.solution_stl, "stl")),
+    )
 
 
 class SolidOptions:
@@ -243,7 +273,66 @@ def export_crossed_solid(
     options: SolidOptions,
     output_kind: OutputKind,
 ) -> None:
-    from build123d import Compound, export_step, export_stl
+    from build123d import Compound
+
+    maze_compound, solution = build_crossed_parts(
+        model,
+        options,
+        include_solution=options.show_solution_path,
+    )
+    result = maze_compound
+    if solution is not None:
+        result = Compound([maze_compound, solution])
+    export_shape(result, path, output_kind)
+
+
+def export_crossed_parts(
+    model: dict[str, object],
+    options: SolidOptions,
+    *,
+    maze_outputs: tuple[tuple[Path | None, OutputKind], ...],
+    solution_outputs: tuple[tuple[Path | None, OutputKind], ...],
+) -> None:
+    maze_paths = [(path, kind) for path, kind in maze_outputs if path is not None]
+    solution_paths = [(path, kind) for path, kind in solution_outputs if path is not None]
+    if not maze_paths and not solution_paths:
+        return
+
+    maze_compound, solution = build_crossed_parts(
+        model,
+        options,
+        include_solution=bool(solution_paths),
+    )
+    for path, output_kind in maze_paths:
+        export_shape(maze_compound, path, output_kind)
+        print(f"wrote {path}")
+    for path, output_kind in solution_paths:
+        if solution is None:
+            raise ValueError("Solution output requested, but no solution ribbon was built")
+        export_shape(solution, path, output_kind)
+        print(f"wrote {path}")
+
+
+def export_shape(shape: object, path: Path, output_kind: OutputKind) -> None:
+    from build123d import export_step, export_stl
+
+    if output_kind == "step":
+        ok = export_step(shape, str(path))
+    elif output_kind == "stl":
+        ok = export_stl(shape, str(path))
+    else:
+        raise ValueError(f"Unsupported 3D output kind: {output_kind}")
+    if not ok:
+        raise RuntimeError(f"Failed to export {path}")
+
+
+def build_crossed_parts(
+    model: dict[str, object],
+    options: SolidOptions,
+    *,
+    include_solution: bool,
+):
+    from build123d import Compound
 
     rows = int(model["rows"])
     cols = int(model["cols"])
@@ -255,7 +344,7 @@ def export_crossed_solid(
         raise ValueError("Model is missing a links list")
 
     heights = model_heights(model)
-    validate_bridge_clearance(model, options)
+    validate_bridge_clearance(model, options, include_solution=include_solution)
     nodes_by_id = json_nodes_by_id(nodes)
     validate_height_coverage(nodes_by_id, heights)
     crossing_over_nodes = crossing_node_set(model, "over_node")
@@ -343,19 +432,10 @@ def export_crossed_solid(
         )
     else:
         maze_compound = Compound([shape for shape, _key in maze_shapes])
-    result = maze_compound
-    if options.show_solution_path:
+    solution = None
+    if include_solution:
         solution = solution_ribbon(model, nodes_by_id, heights, rows, options)
-        result = Compound([maze_compound, solution])
-
-    if output_kind == "step":
-        ok = export_step(result, str(path))
-    elif output_kind == "stl":
-        ok = export_stl(result, str(path))
-    else:
-        raise ValueError(f"Unsupported 3D output kind: {output_kind}")
-    if not ok:
-        raise RuntimeError(f"Failed to export {path}")
+    return maze_compound, solution
 
 
 def fuse_spatial_shapes(
@@ -434,7 +514,12 @@ def validate_height_coverage(
         raise ValueError(f"height_plan is missing heights for nodes: {missing[:5]!r}")
 
 
-def validate_bridge_clearance(model: dict[str, object], options: SolidOptions) -> None:
+def validate_bridge_clearance(
+    model: dict[str, object],
+    options: SolidOptions,
+    *,
+    include_solution: bool,
+) -> None:
     height_plan = model.get("height_plan")
     if not isinstance(height_plan, dict):
         raise ValueError("Model is missing height_plan; regenerate it with generate_crossed_maze.py")
@@ -451,7 +536,7 @@ def validate_bridge_clearance(model: dict[str, object], options: SolidOptions) -
             "connector thickness leaves no clearance under crossing bridges: "
             f"gap_levels * level_height - connector_thickness = {clearance:g}"
         )
-    if options.show_solution_path and options.solution_lift >= clearance:
+    if include_solution and options.solution_lift >= clearance:
         raise ValueError(
             "solution lift must be lower than crossing clearance: "
             f"solution_lift = {options.solution_lift:g}, clearance = {clearance:g}"
