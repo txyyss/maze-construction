@@ -1,0 +1,6 @@
+# Hashes are computed after normalizing the STEP FILE_NAME timestamp.
+379375c9f861db2c95ba40264e6d9796ebaccf528aa2defb3fc0651bff0871da  crossed-inf-3d.step
+48a349a262f8e19ca0db8a7ead30ee92a184a2a202d01f22e31fedcf8c6778ce  crossed-art-3d.step
+5a796ae1892d5fab31ffc141f0149c01a9e827063328efbaca7d43654b97a2bd  crossed-bigart-3d.step
+3053b0be64b6ef028c040cef59666289788c86cde9a62ba5a1d7a8cc74c9026a  crossed-maze-3d.step
+bba57fde96db0b670db7cfecf3bef7863fe171ba5400632a93a2ba6ac92069ca  crossed-bridge-3d.step
