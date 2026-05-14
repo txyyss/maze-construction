@@ -215,6 +215,7 @@ class Crossed3DPlan:
     cols: int
     maze_primitives: tuple[MazePrimitive, ...]
     solution_primitives: tuple[SolutionPrimitive, ...]
+    walk_graph: dict[str, object]
 
 
 def write_crossed_3d_plan(
@@ -261,6 +262,7 @@ def crossed_3d_plan_to_dict(
             solution_primitive_to_dict(primitive)
             for primitive in plan.solution_primitives
         ],
+        "walk_graph": plan.walk_graph,
     }
     if parameters is not None:
         result["parameters"] = crossed_3d_options_to_dict(parameters)
@@ -285,6 +287,7 @@ def crossed_3d_plan_from_dict(data: object) -> Crossed3DPlan:
             solution_primitive_from_dict(primitive)
             for primitive in plan_data["solution_primitives"]
         ),
+        dict(plan_data.get("walk_graph", {})),
     )
 
 
@@ -340,6 +343,10 @@ def typed_primitive_dict(value: object) -> tuple[str, dict[str, object]]:
 
 def point2(value: object) -> Point2D:
     return float(value[0]), float(value[1])
+
+
+def point3_to_json(point: tuple[float, float, float]) -> list[float]:
+    return [point[0], point[1], point[2]]
 
 
 def int_pair(value: object) -> SpatialKey:
@@ -458,7 +465,81 @@ def build_crossed_3d_plan(
             rows,
             options,
         )
-    return Crossed3DPlan(rows, cols, tuple(maze_primitives), tuple(solution_primitives))
+    walk_graph = build_walk_graph(model, nodes_by_id, heights, rows, options)
+    return Crossed3DPlan(
+        rows,
+        cols,
+        tuple(maze_primitives),
+        tuple(solution_primitives),
+        walk_graph,
+    )
+
+
+def build_walk_graph(
+    model: dict[str, object],
+    nodes_by_id: dict[str, dict[str, object]],
+    heights: dict[str, int],
+    rows: int,
+    options: Crossed3DOptions,
+) -> dict[str, object]:
+    nodes = [
+        {
+            "id": node_id,
+            "position": point3_to_json(node_walk_position(node, heights[node_id], rows, options)),
+        }
+        for node_id, node in sorted(nodes_by_id.items())
+    ]
+    edges = []
+    for link in model["links"]:
+        left = json_node_ref(link, "from")
+        right = json_node_ref(link, "to")
+        edges.append(
+            {
+                "from": left,
+                "to": right,
+                "kind": "link",
+                "polyline": [
+                    point3_to_json(node_walk_position(nodes_by_id[left], heights[left], rows, options)),
+                    point3_to_json(node_walk_position(nodes_by_id[right], heights[right], rows, options)),
+                ],
+            }
+        )
+
+    opening_ids = []
+    for index, (node_id, side) in enumerate(opening_node_sides(model)):
+        opening_id = f"opening:{index}"
+        opening_ids.append(opening_id)
+        node_position = node_walk_position(nodes_by_id[node_id], heights[node_id], rows, options)
+        opening_position = opening_walk_position(
+            nodes_by_id[node_id],
+            heights[node_id],
+            side,
+            rows,
+            options,
+        )
+        nodes.append({"id": opening_id, "position": point3_to_json(opening_position)})
+        edges.append(
+            {
+                "from": opening_id,
+                "to": node_id,
+                "kind": "opening",
+                "polyline": [
+                    point3_to_json(opening_position),
+                    point3_to_json(node_position),
+                ],
+            }
+        )
+
+    solution_path = list(solve_model_path(model, nodes_by_id))
+    if len(opening_ids) == 2:
+        solution_path = [opening_ids[0], *solution_path, opening_ids[1]]
+    return {
+        "nodes": nodes,
+        "edges": edges,
+        "start_node": opening_ids[0] if opening_ids else None,
+        "end_node": opening_ids[1] if len(opening_ids) > 1 else None,
+        "solution_path": solution_path,
+    }
 
 
 def build_solution_ribbon_primitives(
@@ -562,6 +643,32 @@ def cell_spatial_key(row: int, col: int) -> SpatialKey:
 def node_center(node: dict[str, object], rows: int, cell_size: float) -> Point2D:
     row, col = node_cell(node)
     return (col + 0.5) * cell_size, grid_y_to_world(rows, row + 0.5, cell_size)
+
+
+def node_walk_position(
+    node: dict[str, object],
+    height: int,
+    rows: int,
+    options: Crossed3DOptions,
+) -> tuple[float, float, float]:
+    center = node_center(node, rows, options.cell_size)
+    return center[0], center[1], options.top_z(height)
+
+
+def opening_walk_position(
+    node: dict[str, object],
+    height: int,
+    side: Side,
+    rows: int,
+    options: Crossed3DOptions,
+) -> tuple[float, float, float]:
+    center = node_center(node, rows, options.cell_size)
+    dx, dy = WORLD_SIDE_DELTA[side]
+    return (
+        center[0] + dx * (options.cell_size / 2 + options.opening_extension),
+        center[1] + dy * (options.cell_size / 2 + options.opening_extension),
+        options.top_z(height),
+    )
 
 
 def grid_y_to_world(rows: int, grid_y: float, cell_size: float) -> float:

@@ -1,0 +1,156 @@
+class_name PlayerController
+extends Node3D
+
+@export var move_speed := 20.0
+@export var visual_lift := 1.15
+@export var camera_controller_path: NodePath
+
+var _nodes: Dictionary = {}
+var _adjacency: Dictionary = {}
+var _current_node := ""
+var _path: Array[Vector3] = []
+var _path_index := 0
+var _segment_progress := 0.0
+
+
+func _ready() -> void:
+	name = "Player"
+	var marker := MeshInstance3D.new()
+	marker.name = "Marker"
+	marker.position = Vector3.UP * visual_lift
+	var mesh := SphereMesh.new()
+	mesh.radius = 1.25
+	mesh.height = 2.5
+	marker.mesh = mesh
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color(0.1, 0.35, 0.95)
+	material.roughness = 0.6
+	marker.material_override = material
+	add_child(marker)
+
+
+func set_walk_graph(walk_graph: Dictionary) -> void:
+	_nodes.clear()
+	_adjacency.clear()
+	for node in walk_graph.get("nodes", []):
+		var node_id := str(node["id"])
+		_nodes[node_id] = _plan_point_to_godot(node["position"])
+		_adjacency[node_id] = []
+	for edge in walk_graph.get("edges", []):
+		_add_edge(edge)
+	_current_node = str(walk_graph.get("start_node", ""))
+	if _current_node == "" and not _nodes.is_empty():
+		_current_node = _nodes.keys()[0]
+	if _current_node != "":
+		position = _nodes[_current_node]
+
+
+func _process(delta: float) -> void:
+	if not _path.is_empty():
+		_advance_along_path(delta)
+		return
+	var desired := _desired_direction()
+	if desired.length_squared() == 0.0 or _current_node == "":
+		return
+	var edge := _choose_edge(desired)
+	if edge.is_empty():
+		return
+	var points: Array[Vector3] = edge["points"]
+	_path = points.duplicate()
+	_path_index = 0
+	_segment_progress = 0.0
+	_current_node = str(edge["to"])
+
+
+func _add_edge(edge: Dictionary) -> void:
+	var left := str(edge["from"])
+	var right := str(edge["to"])
+	var points := _polyline_to_godot(edge["polyline"])
+	_adjacency[left].append({"to": right, "points": points})
+	var reversed_points := points.duplicate()
+	reversed_points.reverse()
+	_adjacency[right].append({"to": left, "points": reversed_points})
+
+
+func _advance_along_path(delta: float) -> void:
+	while not _path.is_empty() and _path_index < _path.size() - 1:
+		var start := _path[_path_index]
+		var end := _path[_path_index + 1]
+		var length := start.distance_to(end)
+		if length == 0.0:
+			_path_index += 1
+			_segment_progress = 0.0
+			continue
+		_segment_progress += move_speed * delta / length
+		if _segment_progress < 1.0:
+			position = start.lerp(end, _segment_progress)
+			return
+		position = end
+		_path_index += 1
+		_segment_progress = 0.0
+	_path = []
+	if _current_node in _nodes:
+		position = _nodes[_current_node]
+
+
+func _choose_edge(desired: Vector3) -> Dictionary:
+	var best_edge: Dictionary = {}
+	var best_score := 0.35
+	for edge in _adjacency.get(_current_node, []):
+		var points: Array[Vector3] = edge["points"]
+		if points.size() < 2:
+			continue
+		var delta := points[-1] - points[0]
+		delta.y = 0.0
+		if delta.length_squared() == 0.0:
+			continue
+		var direction := delta.normalized()
+		var score := direction.dot(desired)
+		if score > best_score:
+			best_score = score
+			best_edge = edge
+	return best_edge
+
+
+func _desired_direction() -> Vector3:
+	var input := Vector2.ZERO
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		input.y += 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		input.y -= 1.0
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		input.x -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		input.x += 1.0
+	if input.length_squared() == 0.0:
+		return Vector3.ZERO
+	input = input.normalized()
+	var basis := _camera_ground_basis()
+	return (basis["right"] * input.x + basis["forward"] * input.y).normalized()
+
+
+func _camera_ground_basis() -> Dictionary:
+	var forward := Vector3(0.0, 0.0, -1.0)
+	var right := Vector3(1.0, 0.0, 0.0)
+	var controller := get_node_or_null(camera_controller_path)
+	if controller != null:
+		if controller.has_method("camera_forward_flat"):
+			var camera_forward = controller.call("camera_forward_flat")
+			if camera_forward is Vector3:
+				forward = camera_forward
+		if controller.has_method("camera_right_flat"):
+			var camera_right = controller.call("camera_right_flat")
+			if camera_right is Vector3:
+				right = camera_right
+	return {"forward": forward.normalized(), "right": right.normalized()}
+
+
+func _polyline_to_godot(polyline: Array) -> Array[Vector3]:
+	var points: Array[Vector3] = []
+	for point in polyline:
+		points.append(_plan_point_to_godot(point))
+	return points
+
+
+func _plan_point_to_godot(point: Array) -> Vector3:
+	return Vector3(float(point[0]), float(point[2]), -float(point[1]))
