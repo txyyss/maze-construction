@@ -1,7 +1,14 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import argparse
+import json
+import sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Literal
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.crossed_maze import (
     Side,
@@ -9,6 +16,7 @@ from core.crossed_maze import (
     json_node_ref,
     json_nodes_by_id,
     opening_node_sides,
+    read_model,
     solve_model_path,
 )
 
@@ -22,6 +30,7 @@ WORLD_SIDE_DELTA: dict[Side, Point2D] = {
     "west": (-1.0, 0.0),
 }
 FUSE_SPATIAL_CELL_SPAN = 8
+CROSSED_3D_PLAN_FORMAT = "crossed-3d-plan"
 
 
 @dataclass(frozen=True)
@@ -71,6 +80,73 @@ class Crossed3DOptions:
 
     def connector_bottom_z(self, top: float) -> float:
         return max(0.0, top - self.base_height)
+
+
+DEFAULT_CROSSED_3D_OPTIONS = Crossed3DOptions(
+    cell_size=8.0,
+    lane_width=4.0,
+    base_height=4.0,
+    level_height=5.0,
+    base_plate_height=0.25,
+    opening_extension=0.0,
+    stair_segments=4,
+    solution_width=3.0,
+    solution_lift=2.0,
+    solution_thickness=0.15,
+)
+
+CROSSED_3D_OPTION_ARGUMENTS = (
+    (
+        ("--cell-size", "--solid-cell-size"),
+        "cell_size",
+        float,
+        "3D size of one maze cell in model units",
+    ),
+    (("--lane-width",), "lane_width", float, "Width of platforms and connectors"),
+    (
+        ("--base-height",),
+        "base_height",
+        float,
+        "Top height of integer level 0 above the model bottom",
+    ),
+    (
+        ("--level-height",),
+        "level_height",
+        float,
+        "Vertical height represented by one integer height level",
+    ),
+    (
+        ("--base-plate-height",),
+        "base_plate_height",
+        float,
+        "Thickness of the full rectangular base plate",
+    ),
+    (
+        ("--opening-extension",),
+        "opening_extension",
+        float,
+        "Length of entry/exit extensions outside the maze base",
+    ),
+    (
+        ("--stair-segments",),
+        "stair_segments",
+        int,
+        "Number of intermediate block steps for a one-level transition",
+    ),
+    (("--solution-width",), "solution_width", float, "Width of the solution ribbon"),
+    (
+        ("--solution-lift",),
+        "solution_lift",
+        float,
+        "Vertical gap between platform top and solution ribbon",
+    ),
+    (
+        ("--solution-thickness",),
+        "solution_thickness",
+        float,
+        "Thickness of the solution ribbon; use 0 for surface-only",
+    ),
+)
 
 
 MazeBoxKind = Literal["base_plate", "platform", "bridge", "connector", "opening"]
@@ -123,6 +199,14 @@ class RibbonSegmentPrimitive:
 
 MazePrimitive = BoxPrimitive | SlopedSegmentPrimitive
 SolutionPrimitive = RibbonBoxPrimitive | RibbonSegmentPrimitive
+MAZE_PRIMITIVE_CLASSES = {
+    "box": BoxPrimitive,
+    "sloped_segment": SlopedSegmentPrimitive,
+}
+SOLUTION_PRIMITIVE_CLASSES = {
+    "ribbon_box": RibbonBoxPrimitive,
+    "ribbon_segment": RibbonSegmentPrimitive,
+}
 
 
 @dataclass(frozen=True)
@@ -133,6 +217,141 @@ class Crossed3DPlan:
     solution_primitives: tuple[SolutionPrimitive, ...]
 
 
+def write_crossed_3d_plan(
+    path: Path,
+    plan: Crossed3DPlan,
+    *,
+    parameters: Crossed3DOptions | None = None,
+) -> None:
+    path.write_text(
+        json.dumps(
+            crossed_3d_plan_to_dict(plan, parameters=parameters),
+            ensure_ascii=True,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+
+def read_crossed_3d_plan(path: Path) -> Crossed3DPlan:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return crossed_3d_plan_from_dict(data)
+
+
+def crossed_3d_plan_to_dict(
+    plan: Crossed3DPlan,
+    *,
+    parameters: Crossed3DOptions | None = None,
+) -> dict[str, object]:
+    result: dict[str, object] = {
+        "format": CROSSED_3D_PLAN_FORMAT,
+        "coordinate_system": {
+            "point_order": ["x", "y", "z"],
+            "x": "maze column axis, increasing east/right",
+            "y": "maze row axis transformed to world coordinates, increasing north/up",
+            "z": "vertical height",
+        },
+        "rows": plan.rows,
+        "cols": plan.cols,
+        "maze_primitives": [
+            maze_primitive_to_dict(primitive) for primitive in plan.maze_primitives
+        ],
+        "solution_primitives": [
+            solution_primitive_to_dict(primitive)
+            for primitive in plan.solution_primitives
+        ],
+    }
+    if parameters is not None:
+        result["parameters"] = crossed_3d_options_to_dict(parameters)
+    return result
+
+
+def crossed_3d_plan_from_dict(data: object) -> Crossed3DPlan:
+    plan_data = data
+    plan_format = plan_data.get("format")
+    if plan_format != CROSSED_3D_PLAN_FORMAT:
+        raise ValueError(
+            f"Expected {CROSSED_3D_PLAN_FORMAT!r} format, got {plan_format!r}"
+        )
+    return Crossed3DPlan(
+        int(plan_data["rows"]),
+        int(plan_data["cols"]),
+        tuple(
+            maze_primitive_from_dict(primitive)
+            for primitive in plan_data["maze_primitives"]
+        ),
+        tuple(
+            solution_primitive_from_dict(primitive)
+            for primitive in plan_data["solution_primitives"]
+        ),
+    )
+
+
+def crossed_3d_options_to_dict(options: Crossed3DOptions) -> dict[str, object]:
+    return asdict(options)
+
+
+def maze_primitive_to_dict(primitive: MazePrimitive) -> dict[str, object]:
+    if isinstance(primitive, BoxPrimitive):
+        return primitive_to_dict("box", primitive)
+    if isinstance(primitive, SlopedSegmentPrimitive):
+        return primitive_to_dict("sloped_segment", primitive)
+    raise TypeError(f"Unsupported maze primitive: {primitive!r}")
+
+
+def maze_primitive_from_dict(data: object) -> MazePrimitive:
+    primitive_type, primitive = typed_primitive_dict(data)
+    if "spatial_key" in primitive:
+        primitive["spatial_key"] = optional_int_pair(primitive.get("spatial_key"))
+    if primitive_type == "sloped_segment":
+        primitive["start"] = point2(primitive.get("start"))
+        primitive["end"] = point2(primitive.get("end"))
+    return MAZE_PRIMITIVE_CLASSES[primitive_type](**primitive)
+
+
+def solution_primitive_to_dict(primitive: SolutionPrimitive) -> dict[str, object]:
+    if isinstance(primitive, RibbonBoxPrimitive):
+        return primitive_to_dict("ribbon_box", primitive)
+    if isinstance(primitive, RibbonSegmentPrimitive):
+        return primitive_to_dict("ribbon_segment", primitive)
+    raise TypeError(f"Unsupported solution primitive: {primitive!r}")
+
+
+def solution_primitive_from_dict(data: object) -> SolutionPrimitive:
+    primitive_type, primitive = typed_primitive_dict(data)
+    if primitive_type == "ribbon_box":
+        primitive["center"] = point2(primitive.get("center"))
+    elif primitive_type == "ribbon_segment":
+        primitive["start"] = point2(primitive.get("start"))
+        primitive["end"] = point2(primitive.get("end"))
+    return SOLUTION_PRIMITIVE_CLASSES[primitive_type](**primitive)
+
+
+def primitive_to_dict(primitive_type: str, primitive: object) -> dict[str, object]:
+    return {"type": primitive_type, **asdict(primitive)}
+
+
+def typed_primitive_dict(value: object) -> tuple[str, dict[str, object]]:
+    primitive = dict(value)
+    primitive_type = str(primitive.pop("type"))
+    return primitive_type, primitive
+
+
+def point2(value: object) -> Point2D:
+    return float(value[0]), float(value[1])
+
+
+def int_pair(value: object) -> SpatialKey:
+    return int(value[0]), int(value[1])
+
+
+def optional_int_pair(value: object) -> SpatialKey | None:
+    if value is None:
+        return None
+    return int_pair(value)
+
+
 def build_crossed_3d_plan(
     model: dict[str, object],
     options: Crossed3DOptions,
@@ -141,17 +360,12 @@ def build_crossed_3d_plan(
 ) -> Crossed3DPlan:
     rows = int(model["rows"])
     cols = int(model["cols"])
-    nodes = model.get("nodes")
-    links = model.get("links")
-    if not isinstance(nodes, list):
-        raise ValueError("Model is missing a nodes list")
-    if not isinstance(links, list):
-        raise ValueError("Model is missing a links list")
+    nodes = model["nodes"]
+    links = model["links"]
 
     heights = model_heights(model)
     validate_bridge_clearance(model, options, include_solution=include_solution)
     nodes_by_id = json_nodes_by_id(nodes)
-    validate_height_coverage(nodes_by_id, heights)
     crossing_over_nodes = crossing_node_set(model, "over_node")
 
     maze_primitives: list[MazePrimitive] = []
@@ -194,12 +408,8 @@ def build_crossed_3d_plan(
         maze_primitives.append(primitive)
 
     for link in links:
-        if not isinstance(link, dict):
-            raise ValueError("Model contains a non-object link")
         left = json_node_ref(link, "from")
         right = json_node_ref(link, "to")
-        if left not in nodes_by_id or right not in nodes_by_id:
-            raise ValueError(f"Link references an unknown node: {left!r}, {right!r}")
         key = link_spatial_key(nodes_by_id[left], nodes_by_id[right])
         maze_primitives.extend(
             link_primitives(
@@ -281,8 +491,6 @@ def build_solution_ribbon_primitives(
             )
         )
     for node_id, side in opening_node_sides(model):
-        if node_id not in nodes_by_id:
-            raise ValueError(f"Opening references an unknown node: {node_id!r}")
         primitives.append(
             opening_ribbon_primitive(
                 nodes_by_id[node_id],
@@ -298,25 +506,9 @@ def build_solution_ribbon_primitives(
 
 
 def model_heights(model: dict[str, object]) -> dict[str, int]:
-    height_plan = model.get("height_plan")
-    if not isinstance(height_plan, dict):
-        raise ValueError(
-            "Model is missing height_plan; regenerate it with "
-            "python -m core.generate_crossed_maze"
-        )
-    heights = height_plan.get("heights")
-    if not isinstance(heights, dict):
-        raise ValueError("height_plan is missing a heights object")
+    height_plan = model["height_plan"]
+    heights = height_plan["heights"]
     return {str(node_id): int(height) for node_id, height in heights.items()}
-
-
-def validate_height_coverage(
-    nodes_by_id: dict[str, dict[str, object]],
-    heights: dict[str, int],
-) -> None:
-    missing = sorted(set(nodes_by_id) - set(heights))
-    if missing:
-        raise ValueError(f"height_plan is missing heights for nodes: {missing[:5]!r}")
 
 
 def validate_bridge_clearance(
@@ -325,16 +517,7 @@ def validate_bridge_clearance(
     *,
     include_solution: bool,
 ) -> None:
-    height_plan = model.get("height_plan")
-    if not isinstance(height_plan, dict):
-        raise ValueError(
-            "Model is missing height_plan; regenerate it with "
-            "python -m core.generate_crossed_maze"
-        )
-    parameters = height_plan.get("parameters")
-    if not isinstance(parameters, dict):
-        raise ValueError("height_plan is missing a parameters object")
-    gap_levels = int(parameters.get("gap_levels", 0))
+    gap_levels = int(model["height_plan"]["parameters"]["gap_levels"])
     if gap_levels <= 0:
         raise ValueError("height_plan parameters must include a positive gap_levels value")
     connector_thickness = options.base_height
@@ -352,18 +535,7 @@ def validate_bridge_clearance(
 
 
 def crossing_node_set(model: dict[str, object], key: str) -> set[str]:
-    crossings = model.get("crossings")
-    if not isinstance(crossings, list):
-        raise ValueError("Model is missing a crossings list")
-    result = set()
-    for crossing in crossings:
-        if not isinstance(crossing, dict):
-            raise ValueError("Model contains a non-object crossing")
-        node = crossing.get(key)
-        if not isinstance(node, str):
-            raise ValueError(f"Invalid crossing {key}: {node!r}")
-        result.add(node)
-    return result
+    return {crossing[key] for crossing in model["crossings"]}
 
 
 def node_cell(node: dict[str, object]) -> tuple[int, int]:
@@ -611,3 +783,76 @@ def interpolate(start: Point2D, end: Point2D, fraction: float) -> Point2D:
         start[0] + (end[0] - start[0]) * fraction,
         start[1] + (end[1] - start[1]) * fraction,
     )
+
+
+def add_crossed_3d_option_arguments(parser: argparse.ArgumentParser) -> None:
+    for flags, attribute, value_type, help_text in CROSSED_3D_OPTION_ARGUMENTS:
+        parser.add_argument(
+            *flags,
+            dest=attribute,
+            type=value_type,
+            default=getattr(DEFAULT_CROSSED_3D_OPTIONS, attribute),
+            help=f"{help_text} (default: %(default)s)",
+        )
+
+
+def crossed_3d_options_from_args(args: argparse.Namespace) -> Crossed3DOptions:
+    return Crossed3DOptions(
+        **{
+            field: getattr(args, field)
+            for field in crossed_3d_options_to_dict(DEFAULT_CROSSED_3D_OPTIONS)
+        }
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Build a backend-independent crossed maze 3D plan from a maze JSON model."
+        )
+    )
+    parser.add_argument(
+        "model_file",
+        type=Path,
+        help="Input crossed maze JSON model with a height_plan field",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        required=True,
+        help="Output crossed 3D plan JSON file",
+    )
+    add_crossed_3d_option_arguments(parser)
+    solution_group = parser.add_mutually_exclusive_group()
+    solution_group.add_argument(
+        "--show-solution-path",
+        action="store_true",
+        default=True,
+        help="Include raised solution ribbon primitives in the plan (default)",
+    )
+    solution_group.add_argument(
+        "--hide-solution-path",
+        action="store_false",
+        dest="show_solution_path",
+        help="Do not include solution ribbon primitives in the plan",
+    )
+    args = parser.parse_args()
+
+    options = crossed_3d_options_from_args(args)
+    model = read_model(args.model_file)
+    plan = build_crossed_3d_plan(
+        model,
+        options,
+        include_solution=args.show_solution_path,
+    )
+    write_crossed_3d_plan(args.output, plan, parameters=options)
+    print(
+        f"wrote {args.output} "
+        f"({len(plan.maze_primitives)} maze primitives, "
+        f"{len(plan.solution_primitives)} solution primitives)"
+    )
+
+
+if __name__ == "__main__":
+    main()

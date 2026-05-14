@@ -10,16 +10,14 @@ from typing import Literal
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from core.crossed_maze import read_model
-from export.crossed_3d_plan import (
+from export.build_crossed_3d_plan import (
     BoxPrimitive,
-    Crossed3DOptions,
     Crossed3DPlan,
     RibbonBoxPrimitive,
     RibbonSegmentPrimitive,
     SlopedSegmentPrimitive,
     SpatialKey,
-    build_crossed_3d_plan,
+    read_crossed_3d_plan,
 )
 
 
@@ -33,17 +31,16 @@ FUSE_FANOUT = 16
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Render a weave/crossed maze with an embedded height_plan as a first-pass "
-            "3D platform/bridge model."
+            "Export a crossed maze 3D plan as build123d STEP/STL solids."
         )
     )
     parser.add_argument(
-        "model_file",
+        "plan_file",
         type=Path,
-        help="Input JSON weave model with a height_plan field",
+        help="Input crossed 3D plan JSON file",
     )
-    parser.add_argument("--step", type=Path, help="Write a 3D STEP rendering")
-    parser.add_argument("--stl", type=Path, help="Write a 3D STL rendering")
+    parser.add_argument("--step", type=Path, help="Write a 3D STEP model")
+    parser.add_argument("--stl", type=Path, help="Write a 3D STL model")
     parser.add_argument("--maze-step", type=Path, help="Write only the maze body to STEP")
     parser.add_argument("--maze-stl", type=Path, help="Write only the maze body to STL")
     parser.add_argument(
@@ -55,48 +52,6 @@ def main() -> None:
         "--solution-stl",
         type=Path,
         help="Write only the raised solution ribbon to STL",
-    )
-    parser.add_argument(
-        "--solid-cell-size",
-        type=float,
-        default=8.0,
-        help="3D size of one maze cell in model units, typically millimeters (default: 8)",
-    )
-    parser.add_argument(
-        "--lane-width",
-        type=float,
-        default=4.0,
-        help="Width of platforms and connectors (default: 4)",
-    )
-    parser.add_argument(
-        "--base-height",
-        type=float,
-        default=4.0,
-        help="Top height of integer level 0 above the model bottom (default: 4)",
-    )
-    parser.add_argument(
-        "--level-height",
-        type=float,
-        default=5.0,
-        help="Vertical height represented by one integer height level (default: 5)",
-    )
-    parser.add_argument(
-        "--base-plate-height",
-        type=float,
-        default=0.25,
-        help="Thickness of the full rectangular base plate (default: 0.25)",
-    )
-    parser.add_argument(
-        "--opening-extension",
-        type=float,
-        default=0.0,
-        help="Length of entry/exit extensions outside the maze base (default: 0)",
-    )
-    parser.add_argument(
-        "--stair-segments",
-        type=int,
-        default=4,
-        help="Number of intermediate block steps used for a one-level height transition (default: 4)",
     )
     parser.add_argument(
         "--fuse-maze",
@@ -114,37 +69,6 @@ def main() -> None:
             "can be very slow on larger mazes"
         ),
     )
-    solution_group = parser.add_mutually_exclusive_group()
-    solution_group.add_argument(
-        "--show-solution-path",
-        action="store_true",
-        default=True,
-        help="Include a raised solution ribbon in the 3D output (default)",
-    )
-    solution_group.add_argument(
-        "--hide-solution-path",
-        action="store_false",
-        dest="show_solution_path",
-        help="Do not include the 3D solution ribbon",
-    )
-    parser.add_argument(
-        "--solution-width",
-        type=float,
-        default=3.0,
-        help="Width of the solution ribbon (default: 3)",
-    )
-    parser.add_argument(
-        "--solution-lift",
-        type=float,
-        default=2.0,
-        help="Vertical gap between the platform top and solution ribbon (default: 2)",
-    )
-    parser.add_argument(
-        "--solution-thickness",
-        type=float,
-        default=0.15,
-        help="Thickness of the solution ribbon; use 0 for a surface-only ribbon (default: 0.15)",
-    )
     args = parser.parse_args()
 
     output_paths = (
@@ -161,38 +85,23 @@ def main() -> None:
             "--maze-stl, --solution-step, or --solution-stl"
         )
 
-    model = read_model(args.model_file)
-    options = Crossed3DOptions(
-        cell_size=args.solid_cell_size,
-        lane_width=args.lane_width,
-        base_height=args.base_height,
-        level_height=args.level_height,
-        base_plate_height=args.base_plate_height,
-        opening_extension=args.opening_extension,
-        stair_segments=args.stair_segments,
-        solution_width=args.solution_width,
-        solution_lift=args.solution_lift,
-        solution_thickness=args.solution_thickness,
-    )
+    plan = read_crossed_3d_plan(args.plan_file)
     fuse_maze = args.fuse_maze or args.global_fuse_maze
 
     for path, output_kind in ((args.step, "step"), (args.stl, "stl")):
         if path is None:
             continue
         export_crossed_solid(
-            model,
+            plan,
             path,
-            options,
             output_kind,
-            include_solution=args.show_solution_path,
             fuse_maze=fuse_maze,
             global_fuse_maze=args.global_fuse_maze,
         )
         print(f"wrote {path}")
 
     export_crossed_parts(
-        model,
-        options,
+        plan,
         maze_outputs=((args.maze_step, "step"), (args.maze_stl, "stl")),
         solution_outputs=((args.solution_step, "step"), (args.solution_stl, "stl")),
         fuse_maze=fuse_maze,
@@ -201,21 +110,18 @@ def main() -> None:
 
 
 def export_crossed_solid(
-    model: dict[str, object],
+    plan: Crossed3DPlan,
     path: Path,
-    options: Crossed3DOptions,
     output_kind: OutputKind,
     *,
-    include_solution: bool,
     fuse_maze: bool,
     global_fuse_maze: bool,
 ) -> None:
     from build123d import Compound
 
     maze_compound, solution = build_crossed_parts(
-        model,
-        options,
-        include_solution=include_solution,
+        plan,
+        include_solution=True,
         fuse_maze=fuse_maze,
         global_fuse_maze=global_fuse_maze,
     )
@@ -226,8 +132,7 @@ def export_crossed_solid(
 
 
 def export_crossed_parts(
-    model: dict[str, object],
-    options: Crossed3DOptions,
+    plan: Crossed3DPlan,
     *,
     maze_outputs: tuple[tuple[Path | None, OutputKind], ...],
     solution_outputs: tuple[tuple[Path | None, OutputKind], ...],
@@ -240,8 +145,7 @@ def export_crossed_parts(
         return
 
     maze_compound, solution = build_crossed_parts(
-        model,
-        options,
+        plan,
         include_solution=bool(solution_paths),
         fuse_maze=fuse_maze,
         global_fuse_maze=global_fuse_maze,
@@ -270,8 +174,7 @@ def export_shape(shape: object, path: Path, output_kind: OutputKind) -> None:
 
 
 def build_crossed_parts(
-    model: dict[str, object],
-    options: Crossed3DOptions,
+    plan: Crossed3DPlan,
     *,
     include_solution: bool,
     fuse_maze: bool,
@@ -279,7 +182,6 @@ def build_crossed_parts(
 ):
     from build123d import Compound
 
-    plan = build_crossed_3d_plan(model, options, include_solution=include_solution)
     maze_shapes = maze_shapes_from_plan(plan)
     if fuse_maze:
         maze_compound = fuse_spatial_shapes(
@@ -289,7 +191,7 @@ def build_crossed_parts(
     else:
         maze_compound = Compound([shape for shape, _key in maze_shapes])
     solution = None
-    if plan.solution_primitives:
+    if include_solution and plan.solution_primitives:
         solution = solution_ribbon_from_plan(plan)
     return maze_compound, solution
 
