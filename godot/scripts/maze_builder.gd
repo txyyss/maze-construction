@@ -11,7 +11,7 @@ var solution_material := StandardMaterial3D.new()
 var show_solution := false
 @export var create_collision_shapes := false
 @export var visual_chamfer_boxes := true
-@export var visual_chamfer_radius := 0.2
+@export var visual_chamfer_radius := 0.18
 
 
 func _init() -> void:
@@ -34,7 +34,7 @@ func build(plan: Dictionary) -> void:
 	maze_root.name = "MazeBody"
 	add_child(maze_root)
 	var maze_primitives: Array = plan.get("maze_primitives", [])
-	var chamfer_contexts := _box_chamfer_contexts(maze_primitives)
+	var chamfer_contexts := _prism_chamfer_contexts(maze_primitives)
 	for index in range(maze_primitives.size()):
 		var primitive: Dictionary = maze_primitives[index]
 		match primitive["type"]:
@@ -55,8 +55,8 @@ func build(plan: Dictionary) -> void:
 
 
 func _box_node(primitive: Dictionary, chamfer_context: Dictionary = {}) -> Node3D:
-	if _box_uses_chamfer_mesh(chamfer_context):
-		return _chamfered_box_node(primitive, chamfer_context)
+	if _prism_uses_chamfer_mesh(chamfer_context):
+		return _chamfered_prism_node(primitive, chamfer_context, "Box_%s" % primitive.get("kind", "maze"))
 	var min_x := float(primitive["min_x"])
 	var max_x := float(primitive["max_x"])
 	var min_y := float(primitive["min_y"])
@@ -89,10 +89,10 @@ func _box_node(primitive: Dictionary, chamfer_context: Dictionary = {}) -> Node3
 	return body
 
 
-func _chamfered_box_node(primitive: Dictionary, chamfer_context: Dictionary) -> Node3D:
-	var triangles := _chamfered_box_triangles(primitive, chamfer_context)
+func _chamfered_prism_node(primitive: Dictionary, chamfer_context: Dictionary, node_name: String) -> Node3D:
+	var triangles := _chamfered_prism_triangles(primitive, chamfer_context)
 	var mesh_instance := MeshInstance3D.new()
-	mesh_instance.name = "Box_%s" % primitive.get("kind", "maze")
+	mesh_instance.name = node_name
 	mesh_instance.mesh = _mesh_from_triangles(triangles)
 	mesh_instance.material_override = maze_material
 	if not create_collision_shapes:
@@ -108,7 +108,7 @@ func _chamfered_box_node(primitive: Dictionary, chamfer_context: Dictionary) -> 
 	return body
 
 
-func _box_uses_chamfer_mesh(chamfer_context: Dictionary) -> bool:
+func _prism_uses_chamfer_mesh(chamfer_context: Dictionary) -> bool:
 	if chamfer_context.is_empty():
 		return false
 	for key in ["left", "right", "min_y", "max_y", "cut_min_min", "cut_max_min", "cut_max_max", "cut_min_max"]:
@@ -117,7 +117,7 @@ func _box_uses_chamfer_mesh(chamfer_context: Dictionary) -> bool:
 	return false
 
 
-func _box_chamfer_contexts(primitives: Array) -> Dictionary:
+func _prism_chamfer_contexts(primitives: Array) -> Dictionary:
 	var entries := []
 	var left_edges := {}
 	var right_edges := {}
@@ -131,23 +131,20 @@ func _box_chamfer_contexts(primitives: Array) -> Dictionary:
 	}
 	for index in range(primitives.size()):
 		var primitive: Dictionary = primitives[index]
-		if not _box_can_chamfer(primitive):
+		if not _prism_blocks_chamfer(primitive):
 			continue
-		var entry := {
-			"index": index,
-			"min_x": float(primitive["min_x"]),
-			"max_x": float(primitive["max_x"]),
-			"min_y": float(primitive["min_y"]),
-			"max_y": float(primitive["max_y"]),
-			"bottom": float(primitive["bottom"]),
-			"top": float(primitive["top"]),
-		}
+		var entry := _prism_chamfer_entry(index, primitive)
+		entry["chamferable"] = _prism_can_chamfer(primitive)
 		entries.append(entry)
 		var top := float(entry["top"])
-		_add_edge_interval(left_edges, _edge_key(top, float(entry["min_x"])), float(entry["min_y"]), float(entry["max_y"]))
-		_add_edge_interval(right_edges, _edge_key(top, float(entry["max_x"])), float(entry["min_y"]), float(entry["max_y"]))
-		_add_edge_interval(min_y_edges, _edge_key(top, float(entry["min_y"])), float(entry["min_x"]), float(entry["max_x"]))
-		_add_edge_interval(max_y_edges, _edge_key(top, float(entry["max_y"])), float(entry["min_x"]), float(entry["max_x"]))
+		var min_x := float(entry["min_x"])
+		var max_x := float(entry["max_x"])
+		var min_y := float(entry["min_y"])
+		var max_y := float(entry["max_y"])
+		_add_edge_record(left_edges, _side_key(min_x), min_y, max_y, top, _prism_bottom_height(Vector2(min_x, min_y), primitive), _prism_bottom_height(Vector2(min_x, max_y), primitive))
+		_add_edge_record(right_edges, _side_key(max_x), min_y, max_y, top, _prism_bottom_height(Vector2(max_x, min_y), primitive), _prism_bottom_height(Vector2(max_x, max_y), primitive))
+		_add_edge_record(min_y_edges, _side_key(min_y), min_x, max_x, top, _prism_bottom_height(Vector2(min_x, min_y), primitive), _prism_bottom_height(Vector2(max_x, min_y), primitive))
+		_add_edge_record(max_y_edges, _side_key(max_y), min_x, max_x, top, _prism_bottom_height(Vector2(min_x, max_y), primitive), _prism_bottom_height(Vector2(max_x, max_y), primitive))
 		corners["min_min"][_corner_key(top, float(entry["min_x"]), float(entry["min_y"]))] = true
 		corners["max_min"][_corner_key(top, float(entry["max_x"]), float(entry["min_y"]))] = true
 		corners["max_max"][_corner_key(top, float(entry["max_x"]), float(entry["max_y"]))] = true
@@ -155,7 +152,9 @@ func _box_chamfer_contexts(primitives: Array) -> Dictionary:
 
 	var contexts := {}
 	for entry in entries:
-		var radius := _box_chamfer_radius(entry)
+		if not bool(entry["chamferable"]):
+			continue
+		var radius := _prism_chamfer_radius(entry)
 		if radius <= 0.0:
 			continue
 		var top := float(entry["top"])
@@ -163,47 +162,181 @@ func _box_chamfer_contexts(primitives: Array) -> Dictionary:
 		var max_x := float(entry["max_x"])
 		var min_y := float(entry["min_y"])
 		var max_y := float(entry["max_y"])
-		var chamfer_left := not _has_covering_interval(right_edges.get(_edge_key(top, min_x), []), min_y, max_y)
-		var chamfer_right := not _has_covering_interval(left_edges.get(_edge_key(top, max_x), []), min_y, max_y)
-		var chamfer_min_y := not _has_covering_interval(max_y_edges.get(_edge_key(top, min_y), []), min_x, max_x)
-		var chamfer_max_y := not _has_covering_interval(min_y_edges.get(_edge_key(top, max_y), []), min_x, max_x)
+		var left_records: Array = right_edges.get(_side_key(min_x), [])
+		var right_records: Array = left_edges.get(_side_key(max_x), [])
+		var min_y_records: Array = max_y_edges.get(_side_key(min_y), [])
+		var max_y_records: Array = min_y_edges.get(_side_key(max_y), [])
+		var same_left := _has_covering_edge_at_height(left_records, min_y, max_y, top, true)
+		var same_right := _has_covering_edge_at_height(right_records, min_y, max_y, top, true)
+		var same_min_y := _has_covering_edge_at_height(min_y_records, min_x, max_x, top, true)
+		var same_max_y := _has_covering_edge_at_height(max_y_records, min_x, max_x, top, true)
+		var chamfer_left := not _has_covering_edge_at_height(left_records, min_y, max_y, top, false)
+		var chamfer_right := not _has_covering_edge_at_height(right_records, min_y, max_y, top, false)
+		var chamfer_min_y := not _has_covering_edge_at_height(min_y_records, min_x, max_x, top, false)
+		var chamfer_max_y := not _has_covering_edge_at_height(max_y_records, min_x, max_x, top, false)
 		var context := {
 			"radius": radius,
+			"bounds_min_x": min_x,
+			"bounds_max_x": max_x,
+			"bounds_min_y": min_y,
+			"bounds_max_y": max_y,
+			"top": top,
 			"left": chamfer_left,
 			"right": chamfer_right,
 			"min_y": chamfer_min_y,
 			"max_y": chamfer_max_y,
-			"cut_min_min": not chamfer_left and not chamfer_min_y and not corners["max_max"].has(_corner_key(top, min_x, min_y)),
-			"cut_max_min": not chamfer_right and not chamfer_min_y and not corners["min_max"].has(_corner_key(top, max_x, min_y)),
-			"cut_max_max": not chamfer_right and not chamfer_max_y and not corners["min_min"].has(_corner_key(top, max_x, max_y)),
-			"cut_min_max": not chamfer_left and not chamfer_max_y and not corners["max_min"].has(_corner_key(top, min_x, max_y)),
+			"cut_min_min": same_left and same_min_y and not corners["max_max"].has(_corner_key(top, min_x, min_y)),
+			"cut_max_min": same_right and same_min_y and not corners["min_max"].has(_corner_key(top, max_x, min_y)),
+			"cut_max_max": same_right and same_max_y and not corners["min_min"].has(_corner_key(top, max_x, max_y)),
+			"cut_min_max": same_left and same_max_y and not corners["max_min"].has(_corner_key(top, min_x, max_y)),
 		}
 		_assert_corner_cuts_follow_edge_flags(context)
 		contexts[int(entry["index"])] = context
 	return contexts
 
 
-func _box_can_chamfer(primitive: Dictionary) -> bool:
+func _prism_can_chamfer(primitive: Dictionary) -> bool:
 	if not visual_chamfer_boxes or visual_chamfer_radius <= 0.0:
 		return false
-	if primitive.get("type", "") != "box" or primitive.get("kind", "") == "base_plate":
+	var primitive_type := str(primitive.get("type", ""))
+	if primitive_type == "box":
+		return primitive.get("kind", "") != "base_plate"
+	return false
+
+
+func _prism_blocks_chamfer(primitive: Dictionary) -> bool:
+	if not visual_chamfer_boxes or visual_chamfer_radius <= 0.0:
 		return false
-	return true
+	var primitive_type := str(primitive.get("type", ""))
+	if primitive_type == "box":
+		return primitive.get("kind", "") != "base_plate"
+	if primitive_type == "sloped_segment":
+		return true
+	return false
 
 
-func _box_chamfer_radius(box: Dictionary) -> float:
-	var width := float(box["max_x"]) - float(box["min_x"])
-	var depth := float(box["max_y"]) - float(box["min_y"])
-	var height := float(box["top"]) - float(box["bottom"])
+func _prism_chamfer_entry(index: int, primitive: Dictionary) -> Dictionary:
+	var bounds := _prism_top_bounds(primitive)
+	return {
+		"index": index,
+		"min_x": bounds.x,
+		"max_x": bounds.y,
+		"min_y": bounds.z,
+		"max_y": bounds.w,
+		"bottom": _prism_highest_bottom(primitive),
+		"top": float(primitive["top"]),
+	}
+
+
+func _prism_top_bounds(primitive: Dictionary) -> Vector4:
+	if primitive.get("type", "") == "box":
+		return Vector4(
+			float(primitive["min_x"]),
+			float(primitive["max_x"]),
+			float(primitive["min_y"]),
+			float(primitive["max_y"])
+		)
+	var start := PlanCoordinates.point2(primitive["start"])
+	var end := PlanCoordinates.point2(primitive["end"])
+	var offsets := _segment_offsets(start, end, float(primitive["width"]))
+	var points := [start + offsets, end + offsets, end - offsets, start - offsets]
+	var min_x: float = points[0].x
+	var max_x: float = points[0].x
+	var min_y: float = points[0].y
+	var max_y: float = points[0].y
+	for point in points:
+		min_x = minf(min_x, point.x)
+		max_x = maxf(max_x, point.x)
+		min_y = minf(min_y, point.y)
+		max_y = maxf(max_y, point.y)
+	return Vector4(min_x, max_x, min_y, max_y)
+
+
+func _prism_highest_bottom(primitive: Dictionary) -> float:
+	if primitive.get("type", "") == "sloped_segment":
+		return maxf(float(primitive["bottom_start"]), float(primitive["bottom_end"]))
+	return float(primitive["bottom"])
+
+
+func _prism_chamfer_radius(prism: Dictionary) -> float:
+	var width := float(prism["max_x"]) - float(prism["min_x"])
+	var depth := float(prism["max_y"]) - float(prism["min_y"])
+	var height := float(prism["top"]) - float(prism["bottom"])
+	if width <= CHAMFER_EPSILON or depth <= CHAMFER_EPSILON or height <= CHAMFER_EPSILON:
+		return 0.0
 	var radius := minf(visual_chamfer_radius, width * 0.45)
 	radius = minf(radius, depth * 0.45)
 	return minf(radius, height * 0.45)
 
-
-func _add_edge_interval(edges: Dictionary, key: String, start: float, end: float) -> void:
+func _add_edge_record(
+	edges: Dictionary,
+	key: String,
+	start: float,
+	end: float,
+	top: float,
+	bottom_start: float,
+	bottom_end: float
+) -> void:
 	if not edges.has(key):
 		edges[key] = []
-	edges[key].append(Vector2(start, end))
+	edges[key].append({
+		"start": start,
+		"end": end,
+		"top": top,
+		"bottom_start": bottom_start,
+		"bottom_end": bottom_end,
+	})
+
+
+func _has_covering_edge_at_height(
+	records: Array,
+	start: float,
+	end: float,
+	height: float,
+	same_top_only: bool
+) -> bool:
+	var intervals := []
+	for record in records:
+		if same_top_only and not _same_coordinate(float(record["top"]), height):
+			continue
+		if height > float(record["top"]) + CHAMFER_EPSILON:
+			continue
+		intervals.append_array(_edge_record_intervals_at_height(record, start, end, height))
+	return _has_covering_interval(intervals, start, end)
+
+
+func _edge_record_intervals_at_height(record: Dictionary, start: float, end: float, height: float) -> Array:
+	var record_start := float(record["start"])
+	var record_end := float(record["end"])
+	var overlap_start := maxf(start, record_start)
+	var overlap_end := minf(end, record_end)
+	if overlap_end <= overlap_start + CHAMFER_EPSILON:
+		return []
+	var bottom_start := float(record["bottom_start"])
+	var bottom_end := float(record["bottom_end"])
+	if bottom_start <= height + CHAMFER_EPSILON and bottom_end <= height + CHAMFER_EPSILON:
+		return [Vector2(overlap_start, overlap_end)]
+	if bottom_start > height + CHAMFER_EPSILON and bottom_end > height + CHAMFER_EPSILON:
+		return []
+	var crossing := _edge_record_bottom_crossing(record_start, record_end, bottom_start, bottom_end, height)
+	if bottom_start <= height + CHAMFER_EPSILON:
+		var covered_end := minf(overlap_end, crossing)
+		return [Vector2(overlap_start, covered_end)] if covered_end > overlap_start + CHAMFER_EPSILON else []
+	var covered_start := maxf(overlap_start, crossing)
+	return [Vector2(covered_start, overlap_end)] if overlap_end > covered_start + CHAMFER_EPSILON else []
+
+
+func _edge_record_bottom_crossing(
+	start: float,
+	end: float,
+	bottom_start: float,
+	bottom_end: float,
+	height: float
+) -> float:
+	if absf(bottom_end - bottom_start) <= CHAMFER_EPSILON:
+		return end
+	var t := clampf((height - bottom_start) / (bottom_end - bottom_start), 0.0, 1.0)
+	return lerpf(start, end, t)
 
 
 func _has_covering_interval(intervals: Array, start: float, end: float) -> bool:
@@ -223,8 +356,8 @@ func _has_covering_interval(intervals: Array, start: float, end: float) -> bool:
 	return false
 
 
-func _edge_key(height: float, coordinate: float) -> String:
-	return "%s:%s" % [_coordinate_key(height), _coordinate_key(coordinate)]
+func _side_key(coordinate: float) -> String:
+	return str(_coordinate_key(coordinate))
 
 
 func _corner_key(height: float, x: float, y: float) -> String:
@@ -242,12 +375,11 @@ func _assert_corner_cuts_follow_edge_flags(context: Dictionary) -> void:
 	assert(not bool(context["cut_min_max"]) or (not bool(context["left"]) and not bool(context["max_y"])))
 
 
-func _chamfered_box_triangles(primitive: Dictionary, chamfer_context: Dictionary) -> Array[Vector3]:
-	var min_x := float(primitive["min_x"])
-	var max_x := float(primitive["max_x"])
-	var min_y := float(primitive["min_y"])
-	var max_y := float(primitive["max_y"])
-	var bottom := float(primitive["bottom"])
+func _chamfered_prism_triangles(primitive: Dictionary, chamfer_context: Dictionary) -> Array[Vector3]:
+	var min_x := float(chamfer_context["bounds_min_x"])
+	var max_x := float(chamfer_context["bounds_max_x"])
+	var min_y := float(chamfer_context["bounds_min_y"])
+	var max_y := float(chamfer_context["bounds_max_y"])
 	var radius := float(chamfer_context["radius"])
 	var xs := _unique_sorted_values([min_x, min_x + radius, max_x - radius, max_x])
 	var ys := _unique_sorted_values([min_y, min_y + radius, max_y - radius, max_y])
@@ -259,28 +391,28 @@ func _chamfered_box_triangles(primitive: Dictionary, chamfer_context: Dictionary
 			var p10 := Vector2(float(xs[xi + 1]), float(ys[yi]))
 			var p11 := Vector2(float(xs[xi + 1]), float(ys[yi + 1]))
 			var p01 := Vector2(float(xs[xi]), float(ys[yi + 1]))
-			match _corner_cut_for_cell(p00, p10, p11, p01, primitive, chamfer_context):
+			match _corner_cut_for_cell(p00, p10, p11, p01, chamfer_context):
 				"min_min":
-					_add_chamfered_box_triangle_edges(triangles, boundary_edges, [p10, p11, p01], primitive, chamfer_context, bottom, [0, 1])
+					_add_chamfered_prism_triangle_edges(triangles, boundary_edges, [p10, p11, p01], primitive, chamfer_context, [0, 1])
 					_add_corner_cut_cap(triangles, p00, p10, p01, primitive, chamfer_context)
 				"max_min":
-					_add_chamfered_box_triangle_edges(triangles, boundary_edges, [p00, p11, p01], primitive, chamfer_context, bottom, [1, 2])
+					_add_chamfered_prism_triangle_edges(triangles, boundary_edges, [p00, p11, p01], primitive, chamfer_context, [1, 2])
 					_add_corner_cut_cap(triangles, p10, p00, p11, primitive, chamfer_context)
 				"max_max":
-					_add_chamfered_box_triangle_edges(triangles, boundary_edges, [p00, p10, p01], primitive, chamfer_context, bottom, [0, 2])
+					_add_chamfered_prism_triangle_edges(triangles, boundary_edges, [p00, p10, p01], primitive, chamfer_context, [0, 2])
 					_add_corner_cut_cap(triangles, p11, p10, p01, primitive, chamfer_context)
 				"min_max":
-					_add_chamfered_box_triangle_edges(triangles, boundary_edges, [p00, p10, p11], primitive, chamfer_context, bottom, [0, 1])
+					_add_chamfered_prism_triangle_edges(triangles, boundary_edges, [p00, p10, p11], primitive, chamfer_context, [0, 1])
 					_add_corner_cut_cap(triangles, p01, p00, p11, primitive, chamfer_context)
 				_:
-					_add_chamfered_box_quad(triangles, boundary_edges, p00, p10, p11, p01, primitive, chamfer_context, bottom)
+					_add_chamfered_prism_quad(triangles, boundary_edges, p00, p10, p11, p01, primitive, chamfer_context)
 	for edge in boundary_edges.values():
 		if int(edge["count"]) == 1:
-			_add_chamfered_box_side(triangles, edge, primitive, chamfer_context, bottom)
+			_add_chamfered_prism_side(triangles, edge, primitive, chamfer_context)
 	return triangles
 
 
-func _add_chamfered_box_quad(
+func _add_chamfered_prism_quad(
 	triangles: Array[Vector3],
 	boundary_edges: Dictionary,
 	p00: Vector2,
@@ -288,15 +420,14 @@ func _add_chamfered_box_quad(
 	p11: Vector2,
 	p01: Vector2,
 	primitive: Dictionary,
-	chamfer_context: Dictionary,
-	bottom: float
+	chamfer_context: Dictionary
 ) -> void:
 	if _uses_reverse_corner_diagonal(p00, p10, p01, primitive, chamfer_context):
-		_add_chamfered_box_triangle(triangles, boundary_edges, [p00, p10, p01], primitive, chamfer_context, bottom)
-		_add_chamfered_box_triangle(triangles, boundary_edges, [p10, p11, p01], primitive, chamfer_context, bottom)
+		_add_chamfered_prism_triangle(triangles, boundary_edges, [p00, p10, p01], primitive, chamfer_context)
+		_add_chamfered_prism_triangle(triangles, boundary_edges, [p10, p11, p01], primitive, chamfer_context)
 	else:
-		_add_chamfered_box_triangle(triangles, boundary_edges, [p00, p10, p11], primitive, chamfer_context, bottom)
-		_add_chamfered_box_triangle(triangles, boundary_edges, [p00, p11, p01], primitive, chamfer_context, bottom)
+		_add_chamfered_prism_triangle(triangles, boundary_edges, [p00, p10, p11], primitive, chamfer_context)
+		_add_chamfered_prism_triangle(triangles, boundary_edges, [p00, p11, p01], primitive, chamfer_context)
 
 
 func _uses_reverse_corner_diagonal(
@@ -306,10 +437,10 @@ func _uses_reverse_corner_diagonal(
 	primitive: Dictionary,
 	chamfer_context: Dictionary
 ) -> bool:
-	var min_x := float(primitive["min_x"])
-	var max_x := float(primitive["max_x"])
-	var min_y := float(primitive["min_y"])
-	var max_y := float(primitive["max_y"])
+	var min_x := float(chamfer_context["bounds_min_x"])
+	var max_x := float(chamfer_context["bounds_max_x"])
+	var min_y := float(chamfer_context["bounds_min_y"])
+	var max_y := float(chamfer_context["bounds_max_y"])
 	if bool(chamfer_context["right"]) and bool(chamfer_context["min_y"]):
 		if _same_coordinate(p10.x, max_x) and _same_coordinate(p10.y, min_y):
 			return true
@@ -327,34 +458,32 @@ func _add_corner_cut_cap(
 	primitive: Dictionary,
 	chamfer_context: Dictionary
 ) -> void:
-	var shoulder := float(primitive["top"]) - float(chamfer_context["radius"])
+	var shoulder := float(chamfer_context["top"]) - float(chamfer_context["radius"])
 	_append_oriented_triangle(
 		triangles,
 		Vector3(corner.x, corner.y, shoulder),
-		_box_surface_point(edge_a, primitive, chamfer_context),
-		_box_surface_point(edge_b, primitive, chamfer_context),
+		_prism_surface_point(edge_a, chamfer_context),
+		_prism_surface_point(edge_b, chamfer_context),
 		Vector3.UP
 	)
 
 
-func _add_chamfered_box_triangle(
+func _add_chamfered_prism_triangle(
 	triangles: Array[Vector3],
 	boundary_edges: Dictionary,
 	points: Array,
 	primitive: Dictionary,
-	chamfer_context: Dictionary,
-	bottom: float
+	chamfer_context: Dictionary
 ) -> void:
-	_add_chamfered_box_triangle_edges(triangles, boundary_edges, points, primitive, chamfer_context, bottom, [0, 1, 2])
+	_add_chamfered_prism_triangle_edges(triangles, boundary_edges, points, primitive, chamfer_context, [0, 1, 2])
 
 
-func _add_chamfered_box_triangle_edges(
+func _add_chamfered_prism_triangle_edges(
 	triangles: Array[Vector3],
 	boundary_edges: Dictionary,
 	points: Array,
 	primitive: Dictionary,
 	chamfer_context: Dictionary,
-	bottom: float,
 	edge_indexes: Array
 ) -> void:
 	var a: Vector2 = points[0]
@@ -362,16 +491,16 @@ func _add_chamfered_box_triangle_edges(
 	var c: Vector2 = points[2]
 	_append_oriented_triangle(
 		triangles,
-		_box_surface_point(a, primitive, chamfer_context),
-		_box_surface_point(b, primitive, chamfer_context),
-		_box_surface_point(c, primitive, chamfer_context),
+		_prism_surface_point(a, chamfer_context),
+		_prism_surface_point(b, chamfer_context),
+		_prism_surface_point(c, chamfer_context),
 		Vector3.UP
 	)
 	_append_oriented_triangle(
 		triangles,
-		Vector3(a.x, a.y, bottom),
-		Vector3(c.x, c.y, bottom),
-		Vector3(b.x, b.y, bottom),
+		_prism_bottom_point(a, primitive),
+		_prism_bottom_point(c, primitive),
+		_prism_bottom_point(b, primitive),
 		Vector3.DOWN
 	)
 	var centroid := (a + b + c) / 3.0
@@ -385,42 +514,41 @@ func _add_chamfered_box_triangle_edges(
 				_register_boundary_edge(boundary_edges, c, a, centroid)
 
 
-func _add_chamfered_box_side(
+func _add_chamfered_prism_side(
 	triangles: Array[Vector3],
 	edge: Dictionary,
 	primitive: Dictionary,
-	chamfer_context: Dictionary,
-	bottom: float
+	chamfer_context: Dictionary
 ) -> void:
 	var a: Vector2 = edge["a"]
 	var b: Vector2 = edge["b"]
 	var midpoint := (a + b) / 2.0
 	var box_center := Vector2(
-		(float(primitive["min_x"]) + float(primitive["max_x"])) / 2.0,
-		(float(primitive["min_y"]) + float(primitive["max_y"])) / 2.0
+		(float(chamfer_context["bounds_min_x"]) + float(chamfer_context["bounds_max_x"])) / 2.0,
+		(float(chamfer_context["bounds_min_y"]) + float(chamfer_context["bounds_max_y"])) / 2.0
 	)
 	var outward := midpoint - box_center
 	if outward.length() <= CHAMFER_EPSILON:
 		return
 	var expected_normal := Vector3(outward.x, 0.0, -outward.y).normalized()
-	var top_a := _box_surface_point(a, primitive, chamfer_context)
-	var top_b := _box_surface_point(b, primitive, chamfer_context)
-	var bottom_a := Vector3(a.x, a.y, bottom)
-	var bottom_b := Vector3(b.x, b.y, bottom)
+	var top_a := _prism_surface_point(a, chamfer_context)
+	var top_b := _prism_surface_point(b, chamfer_context)
+	var bottom_a := _prism_bottom_point(a, primitive)
+	var bottom_b := _prism_bottom_point(b, primitive)
 	_append_oriented_triangle(triangles, top_a, top_b, bottom_b, expected_normal)
 	_append_oriented_triangle(triangles, top_a, bottom_b, bottom_a, expected_normal)
 
 
-func _box_surface_point(point: Vector2, primitive: Dictionary, chamfer_context: Dictionary) -> Vector3:
-	return Vector3(point.x, point.y, _box_surface_height(point, primitive, chamfer_context))
+func _prism_surface_point(point: Vector2, chamfer_context: Dictionary) -> Vector3:
+	return Vector3(point.x, point.y, _prism_surface_height(point, chamfer_context))
 
 
-func _box_surface_height(point: Vector2, primitive: Dictionary, chamfer_context: Dictionary) -> float:
-	var min_x := float(primitive["min_x"])
-	var max_x := float(primitive["max_x"])
-	var min_y := float(primitive["min_y"])
-	var max_y := float(primitive["max_y"])
-	var top := float(primitive["top"])
+func _prism_surface_height(point: Vector2, chamfer_context: Dictionary) -> float:
+	var min_x := float(chamfer_context["bounds_min_x"])
+	var max_x := float(chamfer_context["bounds_max_x"])
+	var min_y := float(chamfer_context["bounds_min_y"])
+	var max_y := float(chamfer_context["bounds_max_y"])
+	var top := float(chamfer_context["top"])
 	var radius := float(chamfer_context["radius"])
 	var shoulder := top - radius
 	var active_heights := []
@@ -440,18 +568,34 @@ func _box_surface_height(point: Vector2, primitive: Dictionary, chamfer_context:
 	return height
 
 
+func _prism_bottom_point(point: Vector2, primitive: Dictionary) -> Vector3:
+	return Vector3(point.x, point.y, _prism_bottom_height(point, primitive))
+
+
+func _prism_bottom_height(point: Vector2, primitive: Dictionary) -> float:
+	if primitive.get("type", "") != "sloped_segment":
+		return float(primitive["bottom"])
+	var start := PlanCoordinates.point2(primitive["start"])
+	var end := PlanCoordinates.point2(primitive["end"])
+	var segment := end - start
+	var length_squared := segment.length_squared()
+	if length_squared <= CHAMFER_EPSILON:
+		return float(primitive["bottom_start"])
+	var t := clampf((point - start).dot(segment) / length_squared, 0.0, 1.0)
+	return lerpf(float(primitive["bottom_start"]), float(primitive["bottom_end"]), t)
+
+
 func _corner_cut_for_cell(
 	p00: Vector2,
 	p10: Vector2,
 	p11: Vector2,
 	p01: Vector2,
-	primitive: Dictionary,
 	chamfer_context: Dictionary
 ) -> String:
-	var min_x := float(primitive["min_x"])
-	var max_x := float(primitive["max_x"])
-	var min_y := float(primitive["min_y"])
-	var max_y := float(primitive["max_y"])
+	var min_x := float(chamfer_context["bounds_min_x"])
+	var max_x := float(chamfer_context["bounds_max_x"])
+	var min_y := float(chamfer_context["bounds_min_y"])
+	var max_y := float(chamfer_context["bounds_max_y"])
 	if bool(chamfer_context["cut_min_min"]) and _same_coordinate(p00.x, min_x) and _same_coordinate(p00.y, min_y):
 		return "min_min"
 	if bool(chamfer_context["cut_max_min"]) and _same_coordinate(p10.x, max_x) and _same_coordinate(p10.y, min_y):
