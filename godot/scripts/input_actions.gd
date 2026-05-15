@@ -13,6 +13,7 @@ const CAMERA_PITCH_UP := "camera_pitch_up"
 const CAMERA_PITCH_DOWN := "camera_pitch_down"
 const CAMERA_ZOOM_IN := "camera_zoom_in"
 const CAMERA_ZOOM_OUT := "camera_zoom_out"
+const TRAIL_TOGGLE := "trail_toggle"
 
 
 static func ensure_defaults() -> void:
@@ -28,6 +29,7 @@ static func ensure_defaults() -> void:
 	_ensure_action(CAMERA_PITCH_DOWN, [_key(KEY_F)])
 	_ensure_action(CAMERA_ZOOM_IN, [_key(KEY_EQUAL), _key(KEY_PLUS), _mouse_button(MOUSE_BUTTON_WHEEL_UP)])
 	_ensure_action(CAMERA_ZOOM_OUT, [_key(KEY_MINUS), _mouse_button(MOUSE_BUTTON_WHEEL_DOWN)])
+	_ensure_action(TRAIL_TOGGLE, [_key(KEY_T)])
 
 
 static func _ensure_action(action: StringName, events: Array[InputEvent]) -> void:

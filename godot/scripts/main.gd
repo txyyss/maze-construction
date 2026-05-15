@@ -5,6 +5,7 @@ const MazeBuilderScript = preload("res://scripts/maze_builder.gd")
 const PlayerControllerScript = preload("res://scripts/player_controller.gd")
 const CameraControllerScript = preload("res://scripts/camera_controller.gd")
 const InputActionsScript = preload("res://scripts/input_actions.gd")
+const ExploredTrailScript = preload("res://scripts/explored_trail.gd")
 
 @export var default_plan_path := "res://../crossed-art.3d-plan.json"
 
@@ -25,6 +26,11 @@ func _ready() -> void:
 	var player := PlayerControllerScript.new()
 	add_child(player)
 	player.set_walk_graph(plan["walk_graph"])
+
+	var trail := ExploredTrailScript.new()
+	trail.player_path = player.get_path()
+	trail.width = float(plan.get("options", {}).get("solution_width", trail.width))
+	add_child(trail)
 
 	var camera_rig := CameraControllerScript.new()
 	camera_rig.target_path = player.get_path()

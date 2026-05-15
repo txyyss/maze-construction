@@ -14,6 +14,10 @@ var _current_node := ""
 var _path: Array[Vector3] = []
 var _path_index := 0
 var _segment_progress := 0.0
+var _explored_route: Array[String] = []
+var _moving_from_node := ""
+var _moving_to_node := ""
+var _moving_back_to_previous_node := false
 
 
 func _ready() -> void:
@@ -46,6 +50,7 @@ func set_walk_graph(walk_graph: Dictionary) -> void:
 		_current_node = _nodes.keys()[0]
 	if _current_node != "":
 		position = _nodes[_current_node]
+		_explored_route = [_current_node]
 
 
 func _process(delta: float) -> void:
@@ -58,11 +63,21 @@ func _process(delta: float) -> void:
 	var edge := _choose_edge(desired)
 	if edge.is_empty():
 		return
+	_start_path(edge)
+
+
+func _start_path(edge: Dictionary) -> void:
 	var points: Array[Vector3] = edge["points"]
 	_path = points.duplicate()
 	_path_index = 0
 	_segment_progress = 0.0
-	_current_node = str(edge["to"])
+	_moving_from_node = _current_node
+	_moving_to_node = str(edge["to"])
+	_moving_back_to_previous_node = (
+		_explored_route.size() >= 2
+		and _explored_route[-1] == _moving_from_node
+		and _explored_route[-2] == _moving_to_node
+	)
 
 
 func _add_edge(edge: Dictionary) -> void:
@@ -91,9 +106,47 @@ func _advance_along_path(delta: float) -> void:
 		position = end
 		_path_index += 1
 		_segment_progress = 0.0
+	_finish_path()
+
+
+func get_explored_trail_polyline() -> Array[Vector3]:
+	var points: Array[Vector3] = []
+	var route_limit := _explored_route.size()
+	if _moving_back_to_previous_node and not _path.is_empty():
+		route_limit -= 1
+	for index in range(route_limit):
+		var node_id := _explored_route[index]
+		if node_id in _nodes:
+			points.append(_nodes[node_id])
+	if not _path.is_empty():
+		points.append(position)
+	return points
+
+
+func _finish_path() -> void:
 	_path = []
+	if _moving_to_node != "":
+		_current_node = _moving_to_node
+		_update_explored_route()
+	_moving_from_node = ""
+	_moving_to_node = ""
+	_moving_back_to_previous_node = false
 	if _current_node in _nodes:
 		position = _nodes[_current_node]
+
+
+func _update_explored_route() -> void:
+	if _explored_route.is_empty():
+		_explored_route = [_current_node]
+		return
+	if _moving_back_to_previous_node:
+		_explored_route.pop_back()
+		return
+	var existing_index := _explored_route.find(_current_node)
+	if existing_index >= 0:
+		_explored_route.resize(existing_index + 1)
+	else:
+		_explored_route.append(_current_node)
 
 
 func _choose_edge(desired: Vector3) -> Dictionary:
