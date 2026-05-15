@@ -11,11 +11,15 @@ var show_solution := false
 
 
 func _init() -> void:
-	maze_material.albedo_color = Color(0.68, 0.68, 0.64)
-	maze_material.roughness = 0.88
-	base_material.albedo_color = Color(0.32, 0.33, 0.35)
+	maze_material.albedo_color = Color(0.86, 0.83, 0.74)
+	maze_material.roughness = 0.92
+	base_material.albedo_color = Color(0.46, 0.51, 0.56)
 	base_material.roughness = 0.95
-	solution_material.albedo_color = Color(0.95, 0.04, 0.03)
+	solution_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	solution_material.albedo_color = Color(1.0, 0.02, 0.0)
+	solution_material.emission_enabled = true
+	solution_material.emission = Color(1.0, 0.02, 0.0)
+	solution_material.emission_energy_multiplier = 0.2
 	solution_material.roughness = 0.45
 
 

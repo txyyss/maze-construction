@@ -21,7 +21,11 @@ var _has_last_tip := false
 func _ready() -> void:
 	name = "ExploredTrail"
 	visible = starts_visible
-	_material.albedo_color = Color(0.95, 0.03, 0.02)
+	_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_material.albedo_color = Color(1.0, 0.02, 0.0)
+	_material.emission_enabled = true
+	_material.emission = Color(1.0, 0.02, 0.0)
+	_material.emission_energy_multiplier = 0.2
 	_material.roughness = 0.55
 	_mesh_instance = MeshInstance3D.new()
 	_mesh_instance.name = "TrailMesh"

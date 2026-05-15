@@ -9,6 +9,8 @@ const ExploredTrailScript = preload("res://scripts/explored_trail.gd")
 const AutoSolverScript = preload("res://scripts/auto_solver.gd")
 
 @export var default_plan_path := "res://../crossed-art.3d-plan.json"
+@export var hdri_environment_path := "res://../quadrangle_cloudy_4k.exr"
+@export var use_hdri_environment := true
 
 
 func _ready() -> void:
@@ -49,16 +51,48 @@ func _setup_environment() -> void:
 	var world := WorldEnvironment.new()
 	var environment := Environment.new()
 	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color(0.62, 0.70, 0.82)
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color.WHITE
-	environment.ambient_light_energy = 0.65
+	environment.background_color = Color(0.70, 0.76, 0.86)
+	if use_hdri_environment and _apply_hdri_environment(environment, hdri_environment_path):
+		environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+		environment.ambient_light_sky_contribution = 1.0
+		environment.ambient_light_energy = 0.7
+		environment.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	else:
+		environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		environment.ambient_light_color = Color.WHITE
+		environment.ambient_light_energy = 0.75
+	environment.ssao_enabled = true
+	environment.ssao_radius = 3.0
+	environment.ssao_intensity = 0.85
+	environment.ssao_power = 1.25
 	world.environment = environment
 	add_child(world)
 
 	var sun := DirectionalLight3D.new()
-	sun.name = "Sun"
+	sun.name = "SoftSun"
 	sun.rotation_degrees = Vector3(-48.0, 35.0, 0.0)
-	sun.light_energy = 1.1
+	sun.light_energy = 0.22
 	sun.shadow_enabled = true
 	add_child(sun)
+
+
+func _apply_hdri_environment(environment: Environment, path: String) -> bool:
+	var texture := _load_panorama_texture(path)
+	if texture == null:
+		return false
+	var sky_material := PanoramaSkyMaterial.new()
+	sky_material.panorama = texture
+	var sky := Sky.new()
+	sky.sky_material = sky_material
+	environment.sky = sky
+	return true
+
+
+func _load_panorama_texture(path: String) -> Texture2D:
+	var image := Image.new()
+	var global_path := ProjectSettings.globalize_path(path) if path.begins_with("res://") or path.begins_with("user://") else path
+	var error := image.load(global_path)
+	if error != OK:
+		push_warning("Could not load HDRI environment: %s" % global_path)
+		return null
+	return ImageTexture.create_from_image(image)
