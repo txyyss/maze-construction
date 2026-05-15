@@ -1,7 +1,7 @@
 class_name MazeBuilder
 extends Node3D
 
-const PLAN_TO_GODOT_SCALE := 1.0
+const PlanCoordinates = preload("res://scripts/plan_coordinates.gd")
 
 var maze_material := StandardMaterial3D.new()
 var base_material := StandardMaterial3D.new()
@@ -49,8 +49,8 @@ func _box_body(primitive: Dictionary) -> StaticBody3D:
 	var max_y := float(primitive["max_y"])
 	var bottom := float(primitive["bottom"])
 	var top := float(primitive["top"])
-	var size := Vector3(max_x - min_x, top - bottom, max_y - min_y) * PLAN_TO_GODOT_SCALE
-	var center := _plan_point_to_godot(
+	var size := Vector3(max_x - min_x, top - bottom, max_y - min_y)
+	var center := PlanCoordinates.point3(
 		Vector3((min_x + max_x) / 2.0, (min_y + max_y) / 2.0, (bottom + top) / 2.0)
 	)
 	var body := StaticBody3D.new()
@@ -72,8 +72,8 @@ func _box_body(primitive: Dictionary) -> StaticBody3D:
 
 func _sloped_segment_body(primitive: Dictionary) -> StaticBody3D:
 	var triangles := _sloped_segment_triangles(
-		_to_point2(primitive["start"]),
-		_to_point2(primitive["end"]),
+		PlanCoordinates.point2(primitive["start"]),
+		PlanCoordinates.point2(primitive["end"]),
 		float(primitive["width"]),
 		float(primitive["bottom_start"]),
 		float(primitive["bottom_end"]),
@@ -94,7 +94,7 @@ func _sloped_segment_body(primitive: Dictionary) -> StaticBody3D:
 
 
 func _ribbon_box(primitive: Dictionary) -> MeshInstance3D:
-	var center2 := _to_point2(primitive["center"])
+	var center2 := PlanCoordinates.point2(primitive["center"])
 	var width := float(primitive["width"])
 	var top := float(primitive["top"])
 	var thickness := float(primitive["thickness"])
@@ -102,8 +102,8 @@ func _ribbon_box(primitive: Dictionary) -> MeshInstance3D:
 	var max_x := center2.x + width / 2.0
 	var min_y := center2.y - width / 2.0
 	var max_y := center2.y + width / 2.0
-	var size := Vector3(width, max(thickness, 0.02), width) * PLAN_TO_GODOT_SCALE
-	var center := _plan_point_to_godot(
+	var size := Vector3(width, max(thickness, 0.02), width)
+	var center := PlanCoordinates.point3(
 		Vector3((min_x + max_x) / 2.0, (min_y + max_y) / 2.0, top - size.y / 2.0)
 	)
 	var mesh_instance := MeshInstance3D.new()
@@ -119,9 +119,9 @@ func _ribbon_box(primitive: Dictionary) -> MeshInstance3D:
 func _ribbon_segment(primitive: Dictionary) -> MeshInstance3D:
 	var thickness: float = maxf(float(primitive["thickness"]), 0.02)
 	var triangles := _ribbon_segment_triangles(
-		_to_point2(primitive["start"]),
+		PlanCoordinates.point2(primitive["start"]),
 		float(primitive["start_z"]),
-		_to_point2(primitive["end"]),
+		PlanCoordinates.point2(primitive["end"]),
 		float(primitive["end_z"]),
 		float(primitive["width"]),
 		thickness
@@ -142,14 +142,14 @@ func _sloped_segment_triangles(
 	top: float
 ) -> Array[Vector3]:
 	var offsets := _segment_offsets(start, end, width)
-	var a_top := _plan_point_to_godot(Vector3(start.x + offsets.x, start.y + offsets.y, top))
-	var b_top := _plan_point_to_godot(Vector3(end.x + offsets.x, end.y + offsets.y, top))
-	var c_top := _plan_point_to_godot(Vector3(end.x - offsets.x, end.y - offsets.y, top))
-	var d_top := _plan_point_to_godot(Vector3(start.x - offsets.x, start.y - offsets.y, top))
-	var a_bottom := _plan_point_to_godot(Vector3(start.x + offsets.x, start.y + offsets.y, bottom_start))
-	var b_bottom := _plan_point_to_godot(Vector3(end.x + offsets.x, end.y + offsets.y, bottom_end))
-	var c_bottom := _plan_point_to_godot(Vector3(end.x - offsets.x, end.y - offsets.y, bottom_end))
-	var d_bottom := _plan_point_to_godot(Vector3(start.x - offsets.x, start.y - offsets.y, bottom_start))
+	var a_top := PlanCoordinates.point3(Vector3(start.x + offsets.x, start.y + offsets.y, top))
+	var b_top := PlanCoordinates.point3(Vector3(end.x + offsets.x, end.y + offsets.y, top))
+	var c_top := PlanCoordinates.point3(Vector3(end.x - offsets.x, end.y - offsets.y, top))
+	var d_top := PlanCoordinates.point3(Vector3(start.x - offsets.x, start.y - offsets.y, top))
+	var a_bottom := PlanCoordinates.point3(Vector3(start.x + offsets.x, start.y + offsets.y, bottom_start))
+	var b_bottom := PlanCoordinates.point3(Vector3(end.x + offsets.x, end.y + offsets.y, bottom_end))
+	var c_bottom := PlanCoordinates.point3(Vector3(end.x - offsets.x, end.y - offsets.y, bottom_end))
+	var d_bottom := PlanCoordinates.point3(Vector3(start.x - offsets.x, start.y - offsets.y, bottom_start))
 	return _box_like_triangles(a_top, b_top, c_top, d_top, a_bottom, b_bottom, c_bottom, d_bottom)
 
 
@@ -162,14 +162,14 @@ func _ribbon_segment_triangles(
 	thickness: float
 ) -> Array[Vector3]:
 	var offsets := _segment_offsets(start, end, width)
-	var a_top := _plan_point_to_godot(Vector3(start.x + offsets.x, start.y + offsets.y, start_z))
-	var b_top := _plan_point_to_godot(Vector3(end.x + offsets.x, end.y + offsets.y, end_z))
-	var c_top := _plan_point_to_godot(Vector3(end.x - offsets.x, end.y - offsets.y, end_z))
-	var d_top := _plan_point_to_godot(Vector3(start.x - offsets.x, start.y - offsets.y, start_z))
-	var a_bottom := _plan_point_to_godot(Vector3(start.x + offsets.x, start.y + offsets.y, start_z - thickness))
-	var b_bottom := _plan_point_to_godot(Vector3(end.x + offsets.x, end.y + offsets.y, end_z - thickness))
-	var c_bottom := _plan_point_to_godot(Vector3(end.x - offsets.x, end.y - offsets.y, end_z - thickness))
-	var d_bottom := _plan_point_to_godot(Vector3(start.x - offsets.x, start.y - offsets.y, start_z - thickness))
+	var a_top := PlanCoordinates.point3(Vector3(start.x + offsets.x, start.y + offsets.y, start_z))
+	var b_top := PlanCoordinates.point3(Vector3(end.x + offsets.x, end.y + offsets.y, end_z))
+	var c_top := PlanCoordinates.point3(Vector3(end.x - offsets.x, end.y - offsets.y, end_z))
+	var d_top := PlanCoordinates.point3(Vector3(start.x - offsets.x, start.y - offsets.y, start_z))
+	var a_bottom := PlanCoordinates.point3(Vector3(start.x + offsets.x, start.y + offsets.y, start_z - thickness))
+	var b_bottom := PlanCoordinates.point3(Vector3(end.x + offsets.x, end.y + offsets.y, end_z - thickness))
+	var c_bottom := PlanCoordinates.point3(Vector3(end.x - offsets.x, end.y - offsets.y, end_z - thickness))
+	var d_bottom := PlanCoordinates.point3(Vector3(start.x - offsets.x, start.y - offsets.y, start_z - thickness))
 	return _box_like_triangles(a_top, b_top, c_top, d_top, a_bottom, b_bottom, c_bottom, d_bottom)
 
 
@@ -211,11 +211,3 @@ func _segment_offsets(start: Vector2, end: Vector2, width: float) -> Vector2:
 	var direction := (end - start).normalized()
 	var normal := Vector2(-direction.y, direction.x)
 	return normal * width / 2.0
-
-
-func _plan_point_to_godot(point: Vector3) -> Vector3:
-	return Vector3(point.x, point.z, -point.y) * PLAN_TO_GODOT_SCALE
-
-
-func _to_point2(value: Variant) -> Vector2:
-	return Vector2(float(value[0]), float(value[1]))

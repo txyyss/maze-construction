@@ -1,6 +1,9 @@
 class_name CameraController
 extends Node3D
 
+const MazeInputActions = preload("res://scripts/input_actions.gd")
+const PlanCoordinates = preload("res://scripts/plan_coordinates.gd")
+
 @export var target_path: NodePath
 @export var distance := 42.0
 @export var height := 24.0
@@ -39,20 +42,20 @@ func _ready() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if overview:
 		return
-	if event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+	if event is InputEventMouseMotion and Input.is_action_pressed(MazeInputActions.CAMERA_ORBIT_MOUSE):
 		_orbit_yaw -= event.relative.x * mouse_orbit_sensitivity
 		_pitch = clampf(_pitch - event.relative.y * mouse_orbit_sensitivity, 0.0, PI / 2.0)
 	elif event is InputEventMagnifyGesture:
 		_set_distance(distance / maxf(event.factor, 0.01))
-	elif event is InputEventMouseButton and event.pressed:
-		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+	elif event is InputEventMouseButton:
+		if event.is_action_pressed(MazeInputActions.CAMERA_ZOOM_IN):
 			_set_distance(distance * mouse_zoom_factor)
-		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+		elif event.is_action_pressed(MazeInputActions.CAMERA_ZOOM_OUT):
 			_set_distance(distance / mouse_zoom_factor)
 
 
 func _process(delta: float) -> void:
-	var tab_pressed := Input.is_key_pressed(KEY_TAB)
+	var tab_pressed := Input.is_action_pressed(MazeInputActions.CAMERA_TOGGLE_OVERVIEW)
 	if tab_pressed and not _tab_was_pressed:
 		overview = not overview
 	_tab_was_pressed = tab_pressed
@@ -76,7 +79,7 @@ func set_walk_graph(walk_graph: Dictionary) -> void:
 	var min_point := Vector3(INF, INF, INF)
 	var max_point := Vector3(-INF, -INF, -INF)
 	for node in walk_graph.get("nodes", []):
-		var point := _plan_point_to_godot(node["position"])
+		var point := PlanCoordinates.point3(node["position"])
 		min_point = min_point.min(point)
 		max_point = max_point.max(point)
 	if min_point.x == INF:
@@ -98,16 +101,16 @@ func camera_right_flat() -> Vector3:
 
 func _update_orbit(delta: float) -> void:
 	var yaw_input := 0.0
-	if Input.is_key_pressed(KEY_Q):
+	if Input.is_action_pressed(MazeInputActions.CAMERA_ORBIT_LEFT):
 		yaw_input -= 1.0
-	if Input.is_key_pressed(KEY_E):
+	if Input.is_action_pressed(MazeInputActions.CAMERA_ORBIT_RIGHT):
 		yaw_input += 1.0
 	if yaw_input != 0.0:
 		_orbit_yaw += deg_to_rad(orbit_rotate_speed_degrees) * yaw_input * delta
 	var pitch_input := 0.0
-	if Input.is_key_pressed(KEY_R):
+	if Input.is_action_pressed(MazeInputActions.CAMERA_PITCH_UP):
 		pitch_input += 1.0
-	if Input.is_key_pressed(KEY_F):
+	if Input.is_action_pressed(MazeInputActions.CAMERA_PITCH_DOWN):
 		pitch_input -= 1.0
 	if pitch_input != 0.0:
 		_pitch = clampf(
@@ -120,9 +123,9 @@ func _update_orbit(delta: float) -> void:
 
 func _update_zoom(delta: float) -> void:
 	var zoom_input := 0.0
-	if Input.is_key_pressed(KEY_EQUAL) or Input.is_key_pressed(KEY_PLUS):
+	if Input.is_action_pressed(MazeInputActions.CAMERA_ZOOM_IN):
 		zoom_input -= 1.0
-	if Input.is_key_pressed(KEY_MINUS):
+	if Input.is_action_pressed(MazeInputActions.CAMERA_ZOOM_OUT):
 		zoom_input += 1.0
 	if zoom_input != 0.0:
 		_set_distance(distance + zoom_input * keyboard_zoom_speed * delta)
@@ -144,7 +147,3 @@ func _camera_offset() -> Vector3:
 
 func _camera_offset_flat() -> Vector3:
 	return Vector3(sin(_orbit_yaw), 0.0, cos(_orbit_yaw)).normalized()
-
-
-func _plan_point_to_godot(point: Array) -> Vector3:
-	return Vector3(float(point[0]), float(point[2]), -float(point[1]))

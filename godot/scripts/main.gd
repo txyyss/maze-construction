@@ -4,11 +4,13 @@ const PlanLoaderScript = preload("res://scripts/plan_loader.gd")
 const MazeBuilderScript = preload("res://scripts/maze_builder.gd")
 const PlayerControllerScript = preload("res://scripts/player_controller.gd")
 const CameraControllerScript = preload("res://scripts/camera_controller.gd")
+const InputActionsScript = preload("res://scripts/input_actions.gd")
 
 @export var default_plan_path := "res://../crossed-art.3d-plan.json"
 
 
 func _ready() -> void:
+	InputActionsScript.ensure_defaults()
 	_setup_environment()
 	var plan_path: String = PlanLoaderScript.resolve_plan_path(default_plan_path)
 	var plan: Dictionary = PlanLoaderScript.load_plan(plan_path)

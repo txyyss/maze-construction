@@ -1,6 +1,9 @@
 class_name PlayerController
 extends Node3D
 
+const MazeInputActions = preload("res://scripts/input_actions.gd")
+const PlanCoordinates = preload("res://scripts/plan_coordinates.gd")
+
 @export var move_speed := 20.0
 @export var visual_lift := 1.15
 @export var camera_controller_path: NodePath
@@ -34,7 +37,7 @@ func set_walk_graph(walk_graph: Dictionary) -> void:
 	_adjacency.clear()
 	for node in walk_graph.get("nodes", []):
 		var node_id := str(node["id"])
-		_nodes[node_id] = _plan_point_to_godot(node["position"])
+		_nodes[node_id] = PlanCoordinates.point3(node["position"])
 		_adjacency[node_id] = []
 	for edge in walk_graph.get("edges", []):
 		_add_edge(edge)
@@ -114,13 +117,13 @@ func _choose_edge(desired: Vector3) -> Dictionary:
 
 func _desired_direction() -> Vector3:
 	var input := Vector2.ZERO
-	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+	if Input.is_action_pressed(MazeInputActions.MOVE_FORWARD):
 		input.y += 1.0
-	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+	if Input.is_action_pressed(MazeInputActions.MOVE_BACKWARD):
 		input.y -= 1.0
-	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+	if Input.is_action_pressed(MazeInputActions.MOVE_LEFT):
 		input.x -= 1.0
-	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+	if Input.is_action_pressed(MazeInputActions.MOVE_RIGHT):
 		input.x += 1.0
 	if input.length_squared() == 0.0:
 		return Vector3.ZERO
@@ -148,9 +151,5 @@ func _camera_ground_basis() -> Dictionary:
 func _polyline_to_godot(polyline: Array) -> Array[Vector3]:
 	var points: Array[Vector3] = []
 	for point in polyline:
-		points.append(_plan_point_to_godot(point))
+		points.append(PlanCoordinates.point3(point))
 	return points
-
-
-func _plan_point_to_godot(point: Array) -> Vector3:
-	return Vector3(float(point[0]), float(point[2]), -float(point[1]))
