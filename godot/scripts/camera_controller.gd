@@ -20,6 +20,7 @@ const PlanCoordinates = preload("res://scripts/plan_coordinates.gd")
 @export var keyboard_zoom_speed := 48.0
 @export var overview_depth_ratio := 0.55
 @export var overview_fit_margin := 1.06
+@export var mode_transition_seconds := 0.65
 
 var camera: Camera3D
 var overview := false
@@ -31,6 +32,12 @@ var _overview_min_point := Vector3.ZERO
 var _overview_max_point := Vector3.ZERO
 var _has_overview_bounds := false
 var _last_viewport_size := Vector2.ZERO
+var _follow_base := Vector3.ZERO
+var _has_follow_base := false
+var _transition_active := false
+var _transition_elapsed := 0.0
+var _transition_start_position := Vector3.ZERO
+var _transition_start_basis := Basis.IDENTITY
 var _tab_was_pressed := false
 
 
@@ -65,22 +72,35 @@ func _process(delta: float) -> void:
 	var tab_pressed := Input.is_action_pressed(MazeInputActions.CAMERA_TOGGLE_OVERVIEW)
 	if tab_pressed and not _tab_was_pressed:
 		overview = not overview
+		_start_mode_transition()
 	_tab_was_pressed = tab_pressed
 
 	var target := get_node_or_null(target_path) as Node3D
+	if target != null:
+		_update_follow_base(target.global_position, delta)
+	var desired := _desired_camera_transform(target, delta)
+	if _transition_active:
+		_apply_mode_transition(desired, delta)
+		return
+	camera.global_position = desired.origin
+	camera.global_basis = desired.basis
+
+
+func _desired_camera_transform(target: Node3D, delta: float) -> Transform3D:
 	if overview:
 		_update_overview_fit_if_needed()
-		var desired_overview_position := overview_center + _overview_offset_direction() * overview_distance
-		camera.global_position = camera.global_position.lerp(desired_overview_position, min(1.0, follow_lerp * delta))
-		camera.look_at(overview_center, Vector3.UP)
-		return
+		return _looking_at_transform(
+			overview_center + _overview_offset_direction() * overview_distance,
+			overview_center,
+		)
 	if target == null:
-		return
+		return camera.global_transform
 	_update_orbit(delta)
 	_update_zoom(delta)
-	var desired_position := target.global_position + _camera_offset() * distance
-	camera.global_position = camera.global_position.lerp(desired_position, min(1.0, follow_lerp * delta))
-	camera.look_at(target.global_position + Vector3.UP * look_height, Vector3.UP)
+	return _looking_at_transform(
+		_follow_base + _camera_offset() * distance,
+		_follow_base + Vector3.UP * look_height,
+	)
 
 
 func set_walk_graph(walk_graph: Dictionary) -> void:
@@ -145,6 +165,36 @@ func _update_zoom(delta: float) -> void:
 func _set_distance(value: float) -> void:
 	distance = clampf(value, min_distance, max_distance)
 	height = distance * sin(_pitch)
+
+
+func _update_follow_base(target_position: Vector3, delta: float) -> void:
+	if not _has_follow_base:
+		_follow_base = target_position
+		_has_follow_base = true
+		return
+	_follow_base = _follow_base.lerp(target_position, min(1.0, follow_lerp * delta))
+
+
+func _start_mode_transition() -> void:
+	_transition_active = true
+	_transition_elapsed = 0.0
+	_transition_start_position = camera.global_position
+	_transition_start_basis = camera.global_basis
+
+
+func _apply_mode_transition(target_transform: Transform3D, delta: float) -> void:
+	_transition_elapsed += delta
+	var duration := maxf(mode_transition_seconds, 0.001)
+	var t := smoothstep(0.0, 1.0, min(1.0, _transition_elapsed / duration))
+	camera.global_position = _transition_start_position.lerp(target_transform.origin, t)
+	camera.global_basis = _transition_start_basis.slerp(target_transform.basis, t)
+	if t >= 1.0:
+		_transition_active = false
+
+
+func _looking_at_transform(position: Vector3, target: Vector3) -> Transform3D:
+	var transform := Transform3D(Basis.IDENTITY, position)
+	return transform.looking_at(target, Vector3.UP)
 
 
 func _update_overview_fit_if_needed() -> void:
