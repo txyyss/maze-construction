@@ -6,6 +6,7 @@ const PlayerControllerScript = preload("res://scripts/player_controller.gd")
 const CameraControllerScript = preload("res://scripts/camera_controller.gd")
 const InputActionsScript = preload("res://scripts/input_actions.gd")
 const ExploredTrailScript = preload("res://scripts/explored_trail.gd")
+const AutoSolverScript = preload("res://scripts/auto_solver.gd")
 
 @export var default_plan_path := "res://../crossed-art.3d-plan.json"
 
@@ -31,6 +32,11 @@ func _ready() -> void:
 	trail.player_path = player.get_path()
 	trail.apply_plan_options(plan.get("parameters", plan.get("options", {})))
 	add_child(trail)
+
+	var auto_solver := AutoSolverScript.new()
+	auto_solver.player_path = player.get_path()
+	auto_solver.set_walk_graph(plan["walk_graph"])
+	add_child(auto_solver)
 
 	var camera_rig := CameraControllerScript.new()
 	camera_rig.target_path = player.get_path()

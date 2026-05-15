@@ -18,6 +18,7 @@ var _explored_route: Array[String] = []
 var _moving_from_node := ""
 var _moving_to_node := ""
 var _moving_back_to_previous_node := false
+var _manual_input_enabled := true
 
 
 func _ready() -> void:
@@ -57,6 +58,8 @@ func _process(delta: float) -> void:
 	if not _path.is_empty():
 		_advance_along_path(delta)
 		return
+	if not _manual_input_enabled:
+		return
 	var desired := _desired_direction()
 	if desired.length_squared() == 0.0 or _current_node == "":
 		return
@@ -80,6 +83,36 @@ func _start_path(edge: Dictionary) -> void:
 	)
 
 
+func set_manual_input_enabled(enabled: bool) -> void:
+	_manual_input_enabled = enabled
+
+
+func is_moving() -> bool:
+	return not _path.is_empty()
+
+
+func current_node_id() -> String:
+	return _current_node
+
+
+func explored_route() -> Array[String]:
+	return _explored_route.duplicate()
+
+
+func has_neighbor(node_id: String) -> bool:
+	return not _edge_to_neighbor(node_id).is_empty()
+
+
+func move_to_neighbor(node_id: String) -> bool:
+	if is_moving() or _current_node == "":
+		return false
+	var edge := _edge_to_neighbor(node_id)
+	if edge.is_empty():
+		return false
+	_start_path(edge)
+	return true
+
+
 func _add_edge(edge: Dictionary) -> void:
 	var left := str(edge["from"])
 	var right := str(edge["to"])
@@ -88,6 +121,13 @@ func _add_edge(edge: Dictionary) -> void:
 	var reversed_points := points.duplicate()
 	reversed_points.reverse()
 	_adjacency[right].append({"to": left, "points": reversed_points})
+
+
+func _edge_to_neighbor(node_id: String) -> Dictionary:
+	for edge in _adjacency.get(_current_node, []):
+		if str(edge["to"]) == node_id:
+			return edge
+	return {}
 
 
 func _advance_along_path(delta: float) -> void:

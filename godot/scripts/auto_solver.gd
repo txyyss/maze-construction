@@ -1,0 +1,141 @@
+class_name AutoSolver
+extends Node
+
+const MazeInputActions = preload("res://scripts/input_actions.gd")
+
+const MODE_MANUAL := "manual"
+const MODE_AUTO := "auto"
+
+@export var player_path: NodePath
+
+var _mode := MODE_MANUAL
+var _pending_mode := ""
+var _solution_path: Array[String] = []
+var _solution_index: Dictionary = {}
+var _end_node := ""
+var _plan_queue: Array[String] = []
+
+
+func _ready() -> void:
+	name = "AutoSolver"
+	_apply_mode(MODE_MANUAL)
+
+
+func set_walk_graph(walk_graph: Dictionary) -> void:
+	_solution_path.clear()
+	_solution_index.clear()
+	var solution_nodes: Array = walk_graph.get("solution_path", [])
+	for index in range(solution_nodes.size()):
+		var node_id := str(solution_nodes[index])
+		_solution_path.append(node_id)
+		_solution_index[node_id] = index
+	_end_node = str(walk_graph.get("end_node", ""))
+	if _end_node == "" and not _solution_path.is_empty():
+		_end_node = _solution_path[-1]
+	_plan_queue.clear()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed(MazeInputActions.AUTO_SOLVE_TOGGLE):
+		_toggle_mode()
+		get_viewport().set_input_as_handled()
+
+
+func _process(_delta: float) -> void:
+	var player := _player()
+	if player == null:
+		return
+	if not player.is_moving() and _pending_mode != "":
+		_apply_mode(_pending_mode)
+		_pending_mode = ""
+	if _mode != MODE_AUTO:
+		return
+	if player.is_moving():
+		return
+	if player.current_node_id() == _end_node:
+		_apply_mode(MODE_MANUAL)
+		return
+	_step_auto(player)
+
+
+func _toggle_mode() -> void:
+	if _mode == MODE_AUTO or _pending_mode == MODE_AUTO:
+		_request_manual_mode()
+	else:
+		_request_auto_mode()
+
+
+func _request_manual_mode() -> void:
+	_plan_queue.clear()
+	var player := _player()
+	if player != null and player.is_moving():
+		_pending_mode = MODE_MANUAL
+	else:
+		_apply_mode(MODE_MANUAL)
+
+
+func _request_auto_mode() -> void:
+	var player := _player()
+	if player == null:
+		return
+	if player.is_moving():
+		_pending_mode = MODE_AUTO
+	else:
+		_apply_mode(MODE_AUTO)
+
+
+func _apply_mode(mode: String) -> void:
+	_mode = mode
+	var player := _player()
+	if player == null:
+		return
+	if _mode == MODE_AUTO:
+		player.set_manual_input_enabled(false)
+		_plan_queue = _build_plan(player)
+	else:
+		player.set_manual_input_enabled(true)
+		_plan_queue.clear()
+
+
+func _step_auto(player: PlayerController) -> void:
+	while not _plan_queue.is_empty() and _plan_queue[0] == player.current_node_id():
+		_plan_queue.pop_front()
+	if _plan_queue.is_empty():
+		_plan_queue = _build_plan(player)
+	if _plan_queue.is_empty():
+		_apply_mode(MODE_MANUAL)
+		return
+	var next_node := str(_plan_queue.pop_front())
+	if not player.move_to_neighbor(next_node):
+		_plan_queue.clear()
+		_apply_mode(MODE_MANUAL)
+
+
+func _build_plan(player: PlayerController) -> Array[String]:
+	if _solution_path.is_empty():
+		return []
+	var route: Array[String] = player.explored_route()
+	if route.is_empty():
+		return []
+	var join_route_index := _last_solution_route_index(route)
+	if join_route_index < 0:
+		return []
+	var join_node := route[join_route_index]
+	var queue: Array[String] = []
+	for index in range(route.size() - 2, join_route_index - 1, -1):
+		queue.append(route[index])
+	var solution_start_index := int(_solution_index[join_node]) + 1
+	for index in range(solution_start_index, _solution_path.size()):
+		queue.append(_solution_path[index])
+	return queue
+
+
+func _last_solution_route_index(route: Array[String]) -> int:
+	for index in range(route.size() - 1, -1, -1):
+		if _solution_index.has(route[index]):
+			return index
+	return -1
+
+
+func _player() -> PlayerController:
+	return get_node_or_null(player_path) as PlayerController
