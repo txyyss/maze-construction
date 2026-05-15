@@ -99,6 +99,7 @@ func _desired_camera_transform(target: Node3D, delta: float) -> Transform3D:
 	return _looking_at_transform(
 		_follow_base + _camera_offset() * distance,
 		_follow_base + Vector3.UP * look_height,
+		_camera_up_hint(),
 	)
 
 
@@ -187,9 +188,15 @@ func _apply_mode_transition(target_transform: Transform3D, delta: float) -> void
 		_transition_active = false
 
 
-func _looking_at_transform(position: Vector3, target: Vector3) -> Transform3D:
+func _looking_at_transform(position: Vector3, target: Vector3, up_hint: Vector3 = Vector3.UP) -> Transform3D:
 	var transform := Transform3D(Basis.IDENTITY, position)
-	return transform.looking_at(target, Vector3.UP)
+	return transform.looking_at(target, up_hint)
+
+
+func _camera_up_hint() -> Vector3:
+	if absf(cos(_pitch)) > 0.001:
+		return Vector3.UP
+	return -_camera_offset_flat()
 
 
 func _update_overview_fit_if_needed() -> void:
