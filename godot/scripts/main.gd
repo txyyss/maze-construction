@@ -29,7 +29,7 @@ func _ready() -> void:
 
 	var trail := ExploredTrailScript.new()
 	trail.player_path = player.get_path()
-	trail.width = float(plan.get("options", {}).get("solution_width", trail.width))
+	trail.apply_plan_options(plan.get("parameters", plan.get("options", {})))
 	add_child(trail)
 
 	var camera_rig := CameraControllerScript.new()

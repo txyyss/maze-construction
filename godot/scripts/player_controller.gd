@@ -110,17 +110,23 @@ func _advance_along_path(delta: float) -> void:
 
 
 func get_explored_trail_polyline() -> Array[Vector3]:
+	var state := get_explored_trail_state()
+	var points: Array[Vector3] = state["nodes"].duplicate()
+	return points
+
+
+func get_explored_trail_state() -> Dictionary:
+	var route := _explored_route.duplicate()
+	if not _path.is_empty() and not _moving_back_to_previous_node and _moving_to_node != "":
+		route.append(_moving_to_node)
 	var points: Array[Vector3] = []
-	var route_limit := _explored_route.size()
-	if _moving_back_to_previous_node and not _path.is_empty():
-		route_limit -= 1
-	for index in range(route_limit):
-		var node_id := _explored_route[index]
+	for node_id in route:
 		if node_id in _nodes:
 			points.append(_nodes[node_id])
-	if not _path.is_empty():
-		points.append(position)
-	return points
+	return {
+		"nodes": points,
+		"tip": position if points.size() >= 2 else null,
+	}
 
 
 func _finish_path() -> void:
