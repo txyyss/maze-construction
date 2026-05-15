@@ -13,6 +13,9 @@ const MazeInputActions = preload("res://scripts/input_actions.gd")
 
 var _mesh_instance: MeshInstance3D
 var _material := StandardMaterial3D.new()
+var _last_nodes: Array = []
+var _last_tip := Vector3.ZERO
+var _has_last_tip := false
 
 
 func _ready() -> void:
@@ -50,21 +53,41 @@ func _process(_delta: float) -> void:
 
 
 func _refresh_mesh() -> void:
-	var player := get_node_or_null(player_path)
-	if player == null or not player.has_method("get_explored_trail_state"):
+	var player := get_node_or_null(player_path) as PlayerController
+	if player == null:
 		_clear_mesh()
 		return
-	var state: Dictionary = player.call("get_explored_trail_state")
+	var state := player.get_explored_trail_state()
 	var nodes: Array = state.get("nodes", [])
 	var tip: Variant = state.get("tip", null)
 	if nodes.size() < 2 or not (tip is Vector3):
 		_clear_mesh()
+	elif _same_state(nodes, tip):
+		return
 	else:
 		_mesh_instance.mesh = _build_mesh(nodes, tip)
+		_remember_state(nodes, tip)
 
 
 func _clear_mesh() -> void:
 	_mesh_instance.mesh = null
+	_last_nodes.clear()
+	_has_last_tip = false
+
+
+func _same_state(nodes: Array, tip: Vector3) -> bool:
+	if not _has_last_tip or _last_tip != tip or _last_nodes.size() != nodes.size():
+		return false
+	for index in range(nodes.size()):
+		if _last_nodes[index] != nodes[index]:
+			return false
+	return true
+
+
+func _remember_state(nodes: Array, tip: Vector3) -> void:
+	_last_nodes = nodes.duplicate()
+	_last_tip = tip
+	_has_last_tip = true
 
 
 func _build_mesh(nodes: Array, tip: Vector3) -> ArrayMesh:

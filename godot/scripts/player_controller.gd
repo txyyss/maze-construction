@@ -38,6 +38,7 @@ func _ready() -> void:
 
 
 func set_walk_graph(walk_graph: Dictionary) -> void:
+	_reset_motion_state()
 	_nodes.clear()
 	_adjacency.clear()
 	for node in walk_graph.get("nodes", []):
@@ -52,6 +53,18 @@ func set_walk_graph(walk_graph: Dictionary) -> void:
 	if _current_node != "":
 		position = _nodes[_current_node]
 		_explored_route = [_current_node]
+
+
+func _reset_motion_state() -> void:
+	_current_node = ""
+	_path.clear()
+	_path_index = 0
+	_segment_progress = 0.0
+	_explored_route.clear()
+	_moving_from_node = ""
+	_moving_to_node = ""
+	_moving_back_to_previous_node = false
+	_manual_input_enabled = true
 
 
 func _process(delta: float) -> void:
@@ -147,12 +160,6 @@ func _advance_along_path(delta: float) -> void:
 		_path_index += 1
 		_segment_progress = 0.0
 	_finish_path()
-
-
-func get_explored_trail_polyline() -> Array[Vector3]:
-	var state := get_explored_trail_state()
-	var points: Array[Vector3] = state["nodes"].duplicate()
-	return points
 
 
 func get_explored_trail_state() -> Dictionary:

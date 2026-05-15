@@ -14,6 +14,7 @@ var _solution_path: Array[String] = []
 var _solution_index: Dictionary = {}
 var _end_node := ""
 var _plan_queue: Array[String] = []
+var _plan_cursor := 0
 
 
 func _ready() -> void:
@@ -32,7 +33,7 @@ func set_walk_graph(walk_graph: Dictionary) -> void:
 	_end_node = str(walk_graph.get("end_node", ""))
 	if _end_node == "" and not _solution_path.is_empty():
 		_end_node = _solution_path[-1]
-	_plan_queue.clear()
+	_clear_plan()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -66,7 +67,7 @@ func _toggle_mode() -> void:
 
 
 func _request_manual_mode() -> void:
-	_plan_queue.clear()
+	_clear_plan()
 	var player := _player()
 	if player != null and player.is_moving():
 		_pending_mode = MODE_MANUAL
@@ -85,29 +86,36 @@ func _request_auto_mode() -> void:
 
 
 func _apply_mode(mode: String) -> void:
-	_mode = mode
 	var player := _player()
 	if player == null:
+		_mode = mode
 		return
-	if _mode == MODE_AUTO:
+	if mode == MODE_AUTO:
+		var plan := _build_plan(player)
+		if plan.is_empty():
+			_mode = MODE_MANUAL
+			player.set_manual_input_enabled(true)
+			_clear_plan()
+			return
+		_mode = MODE_AUTO
 		player.set_manual_input_enabled(false)
-		_plan_queue = _build_plan(player)
+		_set_plan(plan)
 	else:
+		_mode = MODE_MANUAL
 		player.set_manual_input_enabled(true)
-		_plan_queue.clear()
+		_clear_plan()
 
 
 func _step_auto(player: PlayerController) -> void:
-	while not _plan_queue.is_empty() and _plan_queue[0] == player.current_node_id():
-		_plan_queue.pop_front()
-	if _plan_queue.is_empty():
-		_plan_queue = _build_plan(player)
-	if _plan_queue.is_empty():
+	_advance_plan_past(player.current_node_id())
+	if _plan_done():
+		_set_plan(_build_plan(player))
+	if _plan_done():
 		_apply_mode(MODE_MANUAL)
 		return
-	var next_node := str(_plan_queue.pop_front())
+	var next_node := _next_plan_node()
 	if not player.move_to_neighbor(next_node):
-		_plan_queue.clear()
+		_clear_plan()
 		_apply_mode(MODE_MANUAL)
 
 
@@ -135,6 +143,33 @@ func _last_solution_route_index(route: Array[String]) -> int:
 		if _solution_index.has(route[index]):
 			return index
 	return -1
+
+
+func _set_plan(plan: Array[String]) -> void:
+	_plan_queue = plan
+	_plan_cursor = 0
+
+
+func _clear_plan() -> void:
+	_plan_queue.clear()
+	_plan_cursor = 0
+
+
+func _plan_done() -> bool:
+	return _plan_cursor >= _plan_queue.size()
+
+
+func _advance_plan_past(node_id: String) -> void:
+	while not _plan_done() and _plan_queue[_plan_cursor] == node_id:
+		_plan_cursor += 1
+
+
+func _next_plan_node() -> String:
+	if _plan_done():
+		return ""
+	var node_id := _plan_queue[_plan_cursor]
+	_plan_cursor += 1
+	return node_id
 
 
 func _player() -> PlayerController:

@@ -7,6 +7,7 @@ var maze_material := StandardMaterial3D.new()
 var base_material := StandardMaterial3D.new()
 var solution_material := StandardMaterial3D.new()
 var show_solution := false
+@export var create_collision_shapes := false
 
 
 func _init() -> void:
@@ -27,9 +28,9 @@ func build(plan: Dictionary) -> void:
 	for primitive in plan.get("maze_primitives", []):
 		match primitive["type"]:
 			"box":
-				maze_root.add_child(_box_body(primitive))
+				maze_root.add_child(_box_node(primitive))
 			"sloped_segment":
-				maze_root.add_child(_sloped_segment_body(primitive))
+				maze_root.add_child(_sloped_segment_node(primitive))
 	if show_solution:
 		var solution_root := Node3D.new()
 		solution_root.name = "SolutionRibbon"
@@ -42,7 +43,7 @@ func build(plan: Dictionary) -> void:
 					solution_root.add_child(_ribbon_segment(primitive))
 
 
-func _box_body(primitive: Dictionary) -> StaticBody3D:
+func _box_node(primitive: Dictionary) -> Node3D:
 	var min_x := float(primitive["min_x"])
 	var max_x := float(primitive["max_x"])
 	var min_y := float(primitive["min_y"])
@@ -53,14 +54,19 @@ func _box_body(primitive: Dictionary) -> StaticBody3D:
 	var center := PlanCoordinates.point3(
 		Vector3((min_x + max_x) / 2.0, (min_y + max_y) / 2.0, (bottom + top) / 2.0)
 	)
-	var body := StaticBody3D.new()
-	body.name = "Box_%s" % primitive.get("kind", "maze")
-	body.position = center
 	var mesh_instance := MeshInstance3D.new()
+	mesh_instance.name = "Box_%s" % primitive.get("kind", "maze")
+	mesh_instance.position = center
 	var mesh := BoxMesh.new()
 	mesh.size = size
 	mesh_instance.mesh = mesh
 	mesh_instance.material_override = base_material if primitive.get("kind", "") == "base_plate" else maze_material
+	if not create_collision_shapes:
+		return mesh_instance
+	var body := StaticBody3D.new()
+	body.name = mesh_instance.name
+	body.position = center
+	mesh_instance.position = Vector3.ZERO
 	body.add_child(mesh_instance)
 	var collision := CollisionShape3D.new()
 	var shape := BoxShape3D.new()
@@ -70,7 +76,7 @@ func _box_body(primitive: Dictionary) -> StaticBody3D:
 	return body
 
 
-func _sloped_segment_body(primitive: Dictionary) -> StaticBody3D:
+func _sloped_segment_node(primitive: Dictionary) -> Node3D:
 	var triangles := _sloped_segment_triangles(
 		PlanCoordinates.point2(primitive["start"]),
 		PlanCoordinates.point2(primitive["end"]),
@@ -79,11 +85,14 @@ func _sloped_segment_body(primitive: Dictionary) -> StaticBody3D:
 		float(primitive["bottom_end"]),
 		float(primitive["top"])
 	)
-	var body := StaticBody3D.new()
-	body.name = "Stair"
 	var mesh_instance := MeshInstance3D.new()
+	mesh_instance.name = "Stair"
 	mesh_instance.mesh = _mesh_from_triangles(triangles)
 	mesh_instance.material_override = maze_material
+	if not create_collision_shapes:
+		return mesh_instance
+	var body := StaticBody3D.new()
+	body.name = "Stair"
 	body.add_child(mesh_instance)
 	var collision := CollisionShape3D.new()
 	var shape := ConcavePolygonShape3D.new()

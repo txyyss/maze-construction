@@ -6,7 +6,6 @@ const PlanCoordinates = preload("res://scripts/plan_coordinates.gd")
 
 @export var target_path: NodePath
 @export var distance := 42.0
-@export var height := 24.0
 @export var look_height := 2.0
 @export var follow_lerp := 10.0
 @export var orbit_yaw_degrees := 0.0
@@ -118,7 +117,6 @@ func set_walk_graph(walk_graph: Dictionary) -> void:
 	overview_center = (min_point + max_point) / 2.0
 	var span: float = maxf(max_point.x - min_point.x, max_point.z - min_point.z)
 	distance = maxf(span * 0.16, 34.0)
-	height = distance * sin(_pitch)
 	_update_overview_fit()
 
 
@@ -149,8 +147,6 @@ func _update_orbit(delta: float) -> void:
 			0.0,
 			PI / 2.0,
 		)
-	height = distance * sin(_pitch)
-
 
 func _update_zoom(delta: float) -> void:
 	var zoom_input := 0.0
@@ -164,7 +160,6 @@ func _update_zoom(delta: float) -> void:
 
 func _set_distance(value: float) -> void:
 	distance = clampf(value, min_distance, max_distance)
-	height = distance * sin(_pitch)
 
 
 func _update_follow_base(target_position: Vector3, delta: float) -> void:
