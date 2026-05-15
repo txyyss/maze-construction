@@ -17,6 +17,7 @@ Segment = tuple[Point, Point]
 Side = Literal["north", "south", "east", "west"]
 CrossingMode = Literal["random", "horizontal-over", "vertical-over"]
 Axis = Literal["horizontal", "vertical"]
+OpeningRole = Literal["entry", "exit"]
 
 
 @dataclass(frozen=True)
@@ -141,6 +142,8 @@ def build_model(
     solution_file: Path,
     seed: int | None,
     crossing_mode: CrossingMode = "random",
+    entry_side: Side = "west",
+    exit_side: Side = "east",
 ) -> CrossedTileModel:
     matrix = parse_scheme_int_matrix(solution_file)
     rows = len(matrix)
@@ -152,7 +155,7 @@ def build_model(
     crossing_sources: dict[str, str] = {}
     candidates = initial_kruskal_candidates(rows, cols)
     uf = UnionFind.from_nodes(nodes)
-    openings = find_openings(matrix)
+    openings = role_openings(find_openings(matrix), entry_side, exit_side)
     solution_path = find_solution_path(matrix)
     path_neighbor_pairs = list(zip(solution_path, solution_path[1:]))
 
@@ -242,6 +245,29 @@ def find_openings(matrix: list[list[int]]) -> list[dict[str, object]]:
                 if not in_bounds(rows, cols, step((row, col), side)):
                     openings.append({"cell": [row, col], "side": side})
     return openings
+
+
+def role_openings(
+    openings: list[dict[str, object]],
+    entry_side: Side,
+    exit_side: Side,
+) -> list[dict[str, object]]:
+    if entry_side == exit_side:
+        raise ValueError("Entry and exit sides must be distinct")
+    if len(openings) != 2:
+        raise ValueError(f"Expected exactly two solution openings, found {len(openings)}")
+    by_side = {json_opening_side(opening): opening for opening in openings}
+    missing = [side for side in (entry_side, exit_side) if side not in by_side]
+    if missing:
+        raise ValueError(
+            "Solution openings do not match requested entry/exit sides: "
+            f"missing {missing!r}, found {[opening['side'] for opening in openings]!r}"
+        )
+    roles_by_side = {entry_side: "entry", exit_side: "exit"}
+    return [
+        {**opening, "role": roles_by_side[json_opening_side(opening)]}
+        for opening in openings
+    ]
 
 
 def find_solution_path(matrix: list[list[int]]) -> list[Cell]:
@@ -695,6 +721,8 @@ def read_model(path: Path) -> dict[str, object]:
 def solve_model_path(
     model: dict[str, object],
     nodes_by_id: dict[str, dict[str, object]] | None = None,
+    *,
+    use_opening_roles: bool = True,
 ) -> tuple[str, ...]:
     if nodes_by_id is None:
         nodes = model.get("nodes")
@@ -703,7 +731,11 @@ def solve_model_path(
         nodes_by_id = json_nodes_by_id(nodes)
 
     graph = model_link_graph(model, nodes_by_id)
-    openings = opening_node_sides(model)
+    openings = (
+        ordered_opening_node_sides(model)
+        if use_opening_roles
+        else opening_node_sides(model)
+    )
     if len(openings) != 2:
         raise ValueError(f"Expected exactly two maze openings, found {len(openings)}")
     start = openings[0][0]
@@ -1027,6 +1059,24 @@ def opening_node_sides(model: dict[str, object]) -> list[tuple[str, Side]]:
     return result
 
 
+def ordered_opening_node_sides(model: dict[str, object]) -> list[tuple[str, Side]]:
+    openings = model.get("openings", [])
+    if not isinstance(openings, list):
+        raise ValueError("Model openings must be a list")
+    if not openings:
+        return []
+    if any(isinstance(opening, dict) and "role" in opening for opening in openings):
+        openings_by_role = {
+            json_opening_role(opening): opening
+            for opening in openings
+            if isinstance(opening, dict) and "role" in opening
+        }
+        ordered = [openings_by_role.get("entry"), openings_by_role.get("exit")]
+        if all(opening is not None for opening in ordered):
+            return opening_node_sides({**model, "openings": ordered})
+    return opening_node_sides(model)
+
+
 def direction_between(
     left: dict[str, object],
     right: dict[str, object],
@@ -1227,6 +1277,13 @@ def json_opening_side(opening: dict[str, object]) -> Side:
     if side not in SIDE_DELTA:
         raise ValueError(f"Invalid opening side: {side!r}")
     return side
+
+
+def json_opening_role(opening: dict[str, object]) -> OpeningRole:
+    role = opening.get("role")
+    if role not in {"entry", "exit"}:
+        raise ValueError(f"Invalid opening role: {role!r}")
+    return role
 
 
 def json_directions(node: dict[str, object]) -> set[Side]:

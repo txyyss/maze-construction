@@ -16,6 +16,7 @@ from core.crossed_maze import (
     json_node_ref,
     json_nodes_by_id,
     opening_node_sides,
+    ordered_opening_node_sides,
     read_model,
     solve_model_path,
 )
@@ -505,10 +506,9 @@ def build_walk_graph(
             }
         )
 
-    opening_ids = []
-    for index, (node_id, side) in enumerate(opening_node_sides(model)):
+    openings = []
+    for index, (node_id, side) in enumerate(ordered_opening_node_sides(model)):
         opening_id = f"opening:{index}"
-        opening_ids.append(opening_id)
         node_position = node_walk_position(nodes_by_id[node_id], heights[node_id], rows, options)
         opening_position = opening_walk_position(
             nodes_by_id[node_id],
@@ -516,6 +516,14 @@ def build_walk_graph(
             side,
             rows,
             options,
+        )
+        openings.append(
+            {
+                "id": opening_id,
+                "node_id": node_id,
+                "side": side,
+                "position": opening_position,
+            }
         )
         nodes.append({"id": opening_id, "position": point3_to_json(opening_position)})
         edges.append(
@@ -531,13 +539,17 @@ def build_walk_graph(
         )
 
     solution_path = list(solve_model_path(model, nodes_by_id))
-    if len(opening_ids) == 2:
-        solution_path = [opening_ids[0], *solution_path, opening_ids[1]]
+    if len(openings) == 2:
+        start_opening = openings[0]
+        end_opening = openings[1]
+        if solution_path and solution_path[0] != start_opening["node_id"]:
+            solution_path.reverse()
+        solution_path = [start_opening["id"], *solution_path, end_opening["id"]]
     return {
         "nodes": nodes,
         "edges": edges,
-        "start_node": opening_ids[0] if opening_ids else None,
-        "end_node": opening_ids[1] if len(opening_ids) > 1 else None,
+        "start_node": openings[0]["id"] if openings else None,
+        "end_node": openings[1]["id"] if len(openings) > 1 else None,
         "solution_path": solution_path,
     }
 
@@ -549,7 +561,7 @@ def build_solution_ribbon_primitives(
     rows: int,
     options: Crossed3DOptions,
 ) -> list[SolutionPrimitive]:
-    path = solve_model_path(model, nodes_by_id)
+    path = solve_model_path(model, nodes_by_id, use_opening_roles=False)
     primitives: list[SolutionPrimitive] = []
     for node_id in path:
         primitives.append(

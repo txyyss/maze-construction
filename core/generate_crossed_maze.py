@@ -12,6 +12,8 @@ if __package__ in {None, ""}:
 from core.crossed_height_plan import HeightPlanOptions, plan_heights
 from core.crossed_maze import build_model
 
+SIDES = ("north", "south", "east", "west")
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(
@@ -60,9 +62,27 @@ def main() -> None:
         default=1,
         help="Required bridge slab thickness in height levels (default: 1)",
     )
+    parser.add_argument(
+        "--entry-side",
+        choices=SIDES,
+        default="west",
+        help="Logical entry side for the solution path (default: west)",
+    )
+    parser.add_argument(
+        "--exit-side",
+        choices=SIDES,
+        default="east",
+        help="Logical exit side for the solution path (default: east)",
+    )
     args = parser.parse_args()
 
-    model = build_model(args.solution_file, args.seed, args.crossing_mode)
+    model = build_model(
+        args.solution_file,
+        args.seed,
+        args.crossing_mode,
+        args.entry_side,
+        args.exit_side,
+    )
     model_json = model.to_json_dict()
     model_json["height_plan"] = plan_heights(
         model_json,

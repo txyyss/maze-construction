@@ -18,6 +18,8 @@ const PlanCoordinates = preload("res://scripts/plan_coordinates.gd")
 @export var max_distance := 1000.0
 @export var mouse_zoom_factor := 0.88
 @export var keyboard_zoom_speed := 48.0
+@export var overview_depth_ratio := 0.55
+@export var overview_fit_margin := 1.06
 
 var camera: Camera3D
 var overview := false
@@ -25,6 +27,10 @@ var overview_center := Vector3.ZERO
 var overview_distance := 80.0
 var _orbit_yaw := 0.0
 var _pitch := 0.0
+var _overview_min_point := Vector3.ZERO
+var _overview_max_point := Vector3.ZERO
+var _has_overview_bounds := false
+var _last_viewport_size := Vector2.ZERO
 var _tab_was_pressed := false
 
 
@@ -37,6 +43,7 @@ func _ready() -> void:
 	camera.near = 0.05
 	camera.far = 5000.0
 	add_child(camera)
+	_update_overview_fit()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -62,7 +69,8 @@ func _process(delta: float) -> void:
 
 	var target := get_node_or_null(target_path) as Node3D
 	if overview:
-		var desired_overview_position := overview_center + Vector3(0.0, overview_distance, overview_distance * 0.55)
+		_update_overview_fit_if_needed()
+		var desired_overview_position := overview_center + _overview_offset_direction() * overview_distance
 		camera.global_position = camera.global_position.lerp(desired_overview_position, min(1.0, follow_lerp * delta))
 		camera.look_at(overview_center, Vector3.UP)
 		return
@@ -84,11 +92,14 @@ func set_walk_graph(walk_graph: Dictionary) -> void:
 		max_point = max_point.max(point)
 	if min_point.x == INF:
 		return
+	_overview_min_point = min_point
+	_overview_max_point = max_point
+	_has_overview_bounds = true
 	overview_center = (min_point + max_point) / 2.0
 	var span: float = maxf(max_point.x - min_point.x, max_point.z - min_point.z)
-	overview_distance = maxf(span * 0.85, 50.0)
 	distance = maxf(span * 0.16, 34.0)
 	height = distance * sin(_pitch)
+	_update_overview_fit()
 
 
 func camera_forward_flat() -> Vector3:
@@ -134,6 +145,59 @@ func _update_zoom(delta: float) -> void:
 func _set_distance(value: float) -> void:
 	distance = clampf(value, min_distance, max_distance)
 	height = distance * sin(_pitch)
+
+
+func _update_overview_fit_if_needed() -> void:
+	var viewport_size := _viewport_size()
+	if viewport_size != _last_viewport_size:
+		_update_overview_fit()
+
+
+func _update_overview_fit() -> void:
+	if not _has_overview_bounds or camera == null:
+		return
+	_last_viewport_size = _viewport_size()
+	var aspect := _last_viewport_size.x / maxf(_last_viewport_size.y, 1.0)
+	var tan_y := tan(deg_to_rad(camera.fov) / 2.0)
+	var tan_x := tan_y * aspect
+	var forward := -_overview_offset_direction()
+	var right := forward.cross(Vector3.UP).normalized()
+	var up := right.cross(forward).normalized()
+	var required_distance := 1.0
+	for corner in _overview_corners():
+		var offset := corner - overview_center
+		var depth_offset := offset.dot(forward)
+		required_distance = maxf(
+			required_distance,
+			absf(offset.dot(right)) * overview_fit_margin / tan_x - depth_offset,
+		)
+		required_distance = maxf(
+			required_distance,
+			absf(offset.dot(up)) * overview_fit_margin / tan_y - depth_offset,
+		)
+		required_distance = maxf(required_distance, -depth_offset + camera.near + 1.0)
+	overview_distance = maxf(required_distance, min_distance)
+
+
+func _overview_corners() -> Array[Vector3]:
+	return [
+		Vector3(_overview_min_point.x, _overview_min_point.y, _overview_min_point.z),
+		Vector3(_overview_min_point.x, _overview_min_point.y, _overview_max_point.z),
+		Vector3(_overview_min_point.x, _overview_max_point.y, _overview_min_point.z),
+		Vector3(_overview_min_point.x, _overview_max_point.y, _overview_max_point.z),
+		Vector3(_overview_max_point.x, _overview_min_point.y, _overview_min_point.z),
+		Vector3(_overview_max_point.x, _overview_min_point.y, _overview_max_point.z),
+		Vector3(_overview_max_point.x, _overview_max_point.y, _overview_min_point.z),
+		Vector3(_overview_max_point.x, _overview_max_point.y, _overview_max_point.z),
+	]
+
+
+func _viewport_size() -> Vector2:
+	return Vector2(get_viewport().get_visible_rect().size)
+
+
+func _overview_offset_direction() -> Vector3:
+	return Vector3(0.0, 1.0, overview_depth_ratio).normalized()
 
 
 func _camera_offset() -> Vector3:
