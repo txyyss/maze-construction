@@ -27,6 +27,8 @@ var overview_center := Vector3.ZERO
 var overview_distance := 80.0
 var _orbit_yaw := 0.0
 var _pitch := 0.0
+var _overview_pitch := 0.0
+var _overview_distance_initialized := false
 var _overview_min_point := Vector3.ZERO
 var _overview_max_point := Vector3.ZERO
 var _has_overview_bounds := false
@@ -43,6 +45,7 @@ var _tab_was_pressed := false
 func _ready() -> void:
 	_orbit_yaw = deg_to_rad(orbit_yaw_degrees)
 	_pitch = deg_to_rad(pitch_degrees)
+	_overview_pitch = _initial_overview_pitch()
 	camera = Camera3D.new()
 	camera.name = "FollowCamera"
 	camera.fov = 62.0
@@ -53,18 +56,18 @@ func _ready() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if overview:
-		return
 	if event is InputEventMouseMotion and Input.is_action_pressed(MazeInputActions.CAMERA_ORBIT_MOUSE):
+		if overview:
+			return
 		_orbit_yaw -= event.relative.x * mouse_orbit_sensitivity
 		_pitch = clampf(_pitch - event.relative.y * mouse_orbit_sensitivity, 0.0, PI / 2.0)
 	elif event is InputEventMagnifyGesture:
-		_set_distance(distance / maxf(event.factor, 0.01))
+		_set_active_distance(_active_distance() / maxf(event.factor, 0.01))
 	elif event is InputEventMouseButton:
 		if event.is_action_pressed(MazeInputActions.CAMERA_ZOOM_IN):
-			_set_distance(distance * mouse_zoom_factor)
+			_set_active_distance(_active_distance() * mouse_zoom_factor)
 		elif event.is_action_pressed(MazeInputActions.CAMERA_ZOOM_OUT):
-			_set_distance(distance / mouse_zoom_factor)
+			_set_active_distance(_active_distance() / mouse_zoom_factor)
 
 
 func _process(delta: float) -> void:
@@ -87,10 +90,13 @@ func _process(delta: float) -> void:
 
 func _desired_camera_transform(target: Node3D, delta: float) -> Transform3D:
 	if overview:
+		_update_overview_pitch(delta)
+		_update_overview_zoom(delta)
 		_update_overview_fit_if_needed()
 		return _looking_at_transform(
 			overview_center + _overview_offset_direction() * overview_distance,
 			overview_center,
+			_overview_up_hint(),
 		)
 	if target == null:
 		return camera.global_transform
@@ -118,6 +124,7 @@ func set_walk_graph(walk_graph: Dictionary) -> void:
 	overview_center = (min_point + max_point) / 2.0
 	var span: float = maxf(max_point.x - min_point.x, max_point.z - min_point.z)
 	distance = maxf(span * 0.16, 34.0)
+	_overview_distance_initialized = false
 	_update_overview_fit()
 
 
@@ -137,30 +144,67 @@ func _update_orbit(delta: float) -> void:
 		yaw_input += 1.0
 	if yaw_input != 0.0:
 		_orbit_yaw += deg_to_rad(orbit_rotate_speed_degrees) * yaw_input * delta
+	_pitch = _pitch_from_input(_pitch, delta)
+
+
+func _update_overview_pitch(delta: float) -> void:
+	_overview_pitch = _pitch_from_input(_overview_pitch, delta)
+
+
+func _pitch_from_input(current_pitch: float, delta: float) -> float:
 	var pitch_input := 0.0
 	if Input.is_action_pressed(MazeInputActions.CAMERA_PITCH_UP):
 		pitch_input += 1.0
 	if Input.is_action_pressed(MazeInputActions.CAMERA_PITCH_DOWN):
 		pitch_input -= 1.0
-	if pitch_input != 0.0:
-		_pitch = clampf(
-			_pitch + deg_to_rad(pitch_rotate_speed_degrees) * pitch_input * delta,
-			0.0,
-			PI / 2.0,
-		)
+	if pitch_input == 0.0:
+		return current_pitch
+	return clampf(
+		current_pitch + deg_to_rad(pitch_rotate_speed_degrees) * pitch_input * delta,
+		0.0,
+		PI / 2.0,
+	)
+
 
 func _update_zoom(delta: float) -> void:
+	_set_distance(_keyboard_zoom_distance(distance, delta))
+
+
+func _update_overview_zoom(delta: float) -> void:
+	_set_overview_distance(_keyboard_zoom_distance(overview_distance, delta))
+
+
+func _keyboard_zoom_distance(current_distance: float, delta: float) -> float:
 	var zoom_input := 0.0
 	if Input.is_action_pressed(MazeInputActions.CAMERA_ZOOM_IN):
 		zoom_input -= 1.0
 	if Input.is_action_pressed(MazeInputActions.CAMERA_ZOOM_OUT):
 		zoom_input += 1.0
-	if zoom_input != 0.0:
-		_set_distance(distance + zoom_input * keyboard_zoom_speed * delta)
+	if zoom_input == 0.0:
+		return current_distance
+	return current_distance + zoom_input * keyboard_zoom_speed * delta
 
 
 func _set_distance(value: float) -> void:
 	distance = clampf(value, min_distance, max_distance)
+
+
+func _set_overview_distance(value: float) -> void:
+	overview_distance = clampf(value, min_distance, max_distance)
+	_overview_distance_initialized = true
+
+
+func _set_active_distance(value: float) -> void:
+	if overview:
+		_set_overview_distance(value)
+	else:
+		_set_distance(value)
+
+
+func _active_distance() -> float:
+	if overview:
+		return overview_distance
+	return distance
 
 
 func _update_follow_base(target_position: Vector3, delta: float) -> void:
@@ -199,6 +243,12 @@ func _camera_up_hint() -> Vector3:
 	return -_camera_offset_flat()
 
 
+func _overview_up_hint() -> Vector3:
+	if absf(cos(_overview_pitch)) > 0.001:
+		return Vector3.UP
+	return -_overview_offset_flat()
+
+
 func _update_overview_fit_if_needed() -> void:
 	var viewport_size := _viewport_size()
 	if viewport_size != _last_viewport_size:
@@ -213,7 +263,7 @@ func _update_overview_fit() -> void:
 	var tan_y := tan(deg_to_rad(camera.fov) / 2.0)
 	var tan_x := tan_y * aspect
 	var forward := -_overview_offset_direction()
-	var right := forward.cross(Vector3.UP).normalized()
+	var right := forward.cross(_overview_up_hint()).normalized()
 	var up := right.cross(forward).normalized()
 	var required_distance := 1.0
 	for corner in _overview_corners():
@@ -228,7 +278,10 @@ func _update_overview_fit() -> void:
 			absf(offset.dot(up)) * overview_fit_margin / tan_y - depth_offset,
 		)
 		required_distance = maxf(required_distance, -depth_offset + camera.near + 1.0)
-	overview_distance = maxf(required_distance, min_distance)
+	var fit_distance := maxf(required_distance, min_distance)
+	if not _overview_distance_initialized:
+		overview_distance = fit_distance
+		_overview_distance_initialized = true
 
 
 func _overview_corners() -> Array[Vector3]:
@@ -248,8 +301,17 @@ func _viewport_size() -> Vector2:
 	return Vector2(get_viewport().get_visible_rect().size)
 
 
+func _initial_overview_pitch() -> float:
+	return clampf(atan2(1.0, maxf(overview_depth_ratio, 0.001)), 0.0, PI / 2.0)
+
+
 func _overview_offset_direction() -> Vector3:
-	return Vector3(0.0, 1.0, overview_depth_ratio).normalized()
+	var horizontal := cos(_overview_pitch)
+	return Vector3(0.0, sin(_overview_pitch), horizontal).normalized()
+
+
+func _overview_offset_flat() -> Vector3:
+	return Vector3(0.0, 0.0, 1.0)
 
 
 func _camera_offset() -> Vector3:
