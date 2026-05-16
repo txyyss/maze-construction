@@ -10,6 +10,7 @@ var base_material := StandardMaterial3D.new()
 var solution_material := StandardMaterial3D.new()
 var show_solution := false
 @export var create_collision_shapes := false
+@export var maze_chunk_cell_span := 16
 @export var visual_chamfer_boxes := true
 @export var visual_chamfer_radius := 0.18
 
@@ -35,13 +36,7 @@ func build(plan: Dictionary) -> void:
 	add_child(maze_root)
 	var maze_primitives: Array = plan.get("maze_primitives", [])
 	var chamfer_contexts := _box_chamfer_contexts(maze_primitives)
-	for index in range(maze_primitives.size()):
-		var primitive: Dictionary = maze_primitives[index]
-		match primitive["type"]:
-			"box":
-				maze_root.add_child(_box_node(primitive, chamfer_contexts.get(index, {})))
-			"sloped_segment":
-				maze_root.add_child(_sloped_segment_node(primitive))
+	_add_maze_chunks(maze_root, maze_primitives, chamfer_contexts, plan)
 	if show_solution:
 		var solution_root := Node3D.new()
 		solution_root.name = "SolutionRibbon"
@@ -54,47 +49,101 @@ func build(plan: Dictionary) -> void:
 					solution_root.add_child(_ribbon_segment(primitive))
 
 
-func _box_node(primitive: Dictionary, chamfer_context: Dictionary = {}) -> Node3D:
-	if _box_uses_chamfer_mesh(chamfer_context):
-		return _chamfered_box_node(primitive, chamfer_context)
-	var min_x := float(primitive["min_x"])
-	var max_x := float(primitive["max_x"])
-	var min_y := float(primitive["min_y"])
-	var max_y := float(primitive["max_y"])
-	var bottom := float(primitive["bottom"])
-	var top := float(primitive["top"])
-	var size := Vector3(max_x - min_x, top - bottom, max_y - min_y)
-	var center := PlanCoordinates.point3(
-		Vector3((min_x + max_x) / 2.0, (min_y + max_y) / 2.0, (bottom + top) / 2.0)
-	)
-	var mesh_instance := MeshInstance3D.new()
-	mesh_instance.name = "Box_%s" % primitive.get("kind", "maze")
-	mesh_instance.position = center
-	var mesh := BoxMesh.new()
-	mesh.size = size
-	mesh_instance.mesh = mesh
-	mesh_instance.material_override = base_material if primitive.get("kind", "") == "base_plate" else maze_material
-	if not create_collision_shapes:
-		return mesh_instance
-	var body := StaticBody3D.new()
-	body.name = mesh_instance.name
-	body.position = center
-	mesh_instance.position = Vector3.ZERO
-	body.add_child(mesh_instance)
-	var collision := CollisionShape3D.new()
-	var shape := BoxShape3D.new()
-	shape.size = size
-	collision.shape = shape
-	body.add_child(collision)
-	return body
+func _add_maze_chunks(
+	maze_root: Node3D,
+	maze_primitives: Array,
+	chamfer_contexts: Dictionary,
+	plan: Dictionary
+) -> void:
+	var chunk_width: float = _plan_cell_size(plan) * max(1, maze_chunk_cell_span)
+	var chunks := {}
+	for index in range(maze_primitives.size()):
+		var primitive: Dictionary = maze_primitives[index]
+		var chunk_name := _maze_chunk_name(primitive, chunk_width)
+		if not chunks.has(chunk_name):
+			chunks[chunk_name] = {
+				"material": _maze_primitive_material(primitive),
+				"triangles": [],
+			}
+		var triangles: Array[Vector3] = _maze_primitive_triangles(
+			primitive,
+			chamfer_contexts.get(index, {})
+		)
+		chunks[chunk_name]["triangles"].append_array(triangles)
+
+	var chunk_names := chunks.keys()
+	chunk_names.sort()
+	for chunk_name in chunk_names:
+		maze_root.add_child(_maze_chunk_node(chunk_name, chunks[chunk_name]))
 
 
-func _chamfered_box_node(primitive: Dictionary, chamfer_context: Dictionary) -> Node3D:
-	var triangles := _chamfered_box_triangles(primitive, chamfer_context)
+func _plan_cell_size(plan: Dictionary) -> float:
+	var parameters: Dictionary = plan.get("parameters", plan.get("options", {}))
+	return float(parameters.get("cell_size", 8.0))
+
+
+func _maze_chunk_name(primitive: Dictionary, chunk_width: float) -> String:
+	if primitive.get("kind", "") == "base_plate":
+		return "base"
+	var bounds := _maze_primitive_bounds(primitive)
+	var center_x := (bounds.x + bounds.y) / 2.0
+	var center_y := (bounds.z + bounds.w) / 2.0
+	return "%s_%d_%d" % [
+		_maze_primitive_material_key(primitive),
+		floori(center_x / chunk_width),
+		floori(center_y / chunk_width),
+	]
+
+
+func _maze_primitive_bounds(primitive: Dictionary) -> Vector4:
+	match primitive["type"]:
+		"box":
+			return Vector4(
+				float(primitive["min_x"]),
+				float(primitive["max_x"]),
+				float(primitive["min_y"]),
+				float(primitive["max_y"])
+			)
+		"sloped_segment":
+			return _stair_bounds(primitive)
+	return Vector4.ZERO
+
+
+func _maze_primitive_material_key(primitive: Dictionary) -> String:
+	return "base" if primitive.get("kind", "") == "base_plate" else "maze"
+
+
+func _maze_primitive_material(primitive: Dictionary) -> Material:
+	return base_material if _maze_primitive_material_key(primitive) == "base" else maze_material
+
+
+func _maze_primitive_triangles(
+	primitive: Dictionary,
+	chamfer_context: Dictionary
+) -> Array[Vector3]:
+	match primitive["type"]:
+		"box":
+			if _box_uses_chamfer_mesh(chamfer_context):
+				return _chamfered_box_triangles(primitive, chamfer_context)
+			return _box_triangles(primitive)
+		"sloped_segment":
+			return _sloped_segment_triangles(
+				PlanCoordinates.point2(primitive["start"]),
+				PlanCoordinates.point2(primitive["end"]),
+				float(primitive["width"]),
+				float(primitive["bottom_start"]),
+				float(primitive["bottom_end"]),
+				float(primitive["top"])
+			)
+	return []
+
+
+func _maze_chunk_node(chunk_name: String, chunk: Dictionary) -> Node3D:
+	var triangles: Array = chunk["triangles"]
 	var mesh_instance := MeshInstance3D.new()
-	mesh_instance.name = "Box_%s" % primitive.get("kind", "maze")
+	mesh_instance.name = "MazeChunk_%s" % chunk_name
 	mesh_instance.mesh = _mesh_from_triangles(triangles)
-	mesh_instance.material_override = maze_material
+	mesh_instance.material_override = chunk["material"]
 	if not create_collision_shapes:
 		return mesh_instance
 	var body := StaticBody3D.new()
@@ -372,6 +421,31 @@ func _assert_corner_cuts_follow_edge_flags(context: Dictionary) -> void:
 	assert(not bool(context["cut_min_max"]) or (not bool(context["left"]) and not bool(context["max_y"])))
 
 
+func _box_triangles(primitive: Dictionary) -> Array[Vector3]:
+	var min_x := float(primitive["min_x"])
+	var max_x := float(primitive["max_x"])
+	var min_y := float(primitive["min_y"])
+	var max_y := float(primitive["max_y"])
+	var bottom := float(primitive["bottom"])
+	var top := float(primitive["top"])
+	var p000 := Vector3(min_x, min_y, bottom)
+	var p100 := Vector3(max_x, min_y, bottom)
+	var p110 := Vector3(max_x, max_y, bottom)
+	var p010 := Vector3(min_x, max_y, bottom)
+	var p001 := Vector3(min_x, min_y, top)
+	var p101 := Vector3(max_x, min_y, top)
+	var p111 := Vector3(max_x, max_y, top)
+	var p011 := Vector3(min_x, max_y, top)
+	var triangles: Array[Vector3] = []
+	_append_oriented_quad(triangles, p001, p101, p111, p011, Vector3.UP)
+	_append_oriented_quad(triangles, p000, p010, p110, p100, Vector3.DOWN)
+	_append_oriented_quad(triangles, p000, p001, p011, p010, Vector3.LEFT)
+	_append_oriented_quad(triangles, p100, p110, p111, p101, Vector3.RIGHT)
+	_append_oriented_quad(triangles, p000, p100, p101, p001, Vector3.BACK)
+	_append_oriented_quad(triangles, p010, p011, p111, p110, Vector3.FORWARD)
+	return triangles
+
+
 func _chamfered_box_triangles(primitive: Dictionary, chamfer_context: Dictionary) -> Array[Vector3]:
 	var min_x := float(primitive["min_x"])
 	var max_x := float(primitive["max_x"])
@@ -627,6 +701,18 @@ func _unique_sorted_values(values: Array) -> Array:
 	return result
 
 
+func _append_oriented_quad(
+	triangles: Array[Vector3],
+	a: Vector3,
+	b: Vector3,
+	c: Vector3,
+	d: Vector3,
+	expected_normal: Vector3
+) -> void:
+	_append_oriented_triangle(triangles, a, b, c, expected_normal)
+	_append_oriented_triangle(triangles, a, c, d, expected_normal)
+
+
 func _append_oriented_triangle(
 	triangles: Array[Vector3],
 	a: Vector3,
@@ -642,32 +728,6 @@ func _append_oriented_triangle(
 		triangles.append_array([pa, pc, pb])
 	else:
 		triangles.append_array([pa, pb, pc])
-
-
-func _sloped_segment_node(primitive: Dictionary) -> Node3D:
-	var triangles := _sloped_segment_triangles(
-		PlanCoordinates.point2(primitive["start"]),
-		PlanCoordinates.point2(primitive["end"]),
-		float(primitive["width"]),
-		float(primitive["bottom_start"]),
-		float(primitive["bottom_end"]),
-		float(primitive["top"])
-	)
-	var mesh_instance := MeshInstance3D.new()
-	mesh_instance.name = "Stair"
-	mesh_instance.mesh = _mesh_from_triangles(triangles)
-	mesh_instance.material_override = maze_material
-	if not create_collision_shapes:
-		return mesh_instance
-	var body := StaticBody3D.new()
-	body.name = "Stair"
-	body.add_child(mesh_instance)
-	var collision := CollisionShape3D.new()
-	var shape := ConcavePolygonShape3D.new()
-	shape.set_faces(PackedVector3Array(triangles))
-	collision.shape = shape
-	body.add_child(collision)
-	return body
 
 
 func _ribbon_box(primitive: Dictionary) -> MeshInstance3D:
@@ -770,14 +830,14 @@ func _box_like_triangles(
 	]
 
 
-func _mesh_from_triangles(triangles: Array[Vector3]) -> ArrayMesh:
+func _mesh_from_triangles(triangles: Array) -> ArrayMesh:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for index in range(0, triangles.size(), 3):
-		var a := triangles[index]
-		var b := triangles[index + 1]
-		var c := triangles[index + 2]
-		var normal := (c - a).cross(b - a).normalized()
+		var a: Vector3 = triangles[index]
+		var b: Vector3 = triangles[index + 1]
+		var c: Vector3 = triangles[index + 2]
+		var normal: Vector3 = (c - a).cross(b - a).normalized()
 		for point in [a, b, c]:
 			surface.set_normal(normal)
 			surface.add_vertex(point)
