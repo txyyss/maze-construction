@@ -1,0 +1,31 @@
+.DS_Store
+.envrc
+.python-version
+.venv/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+
+# Generated CAD/mesh/render outputs
+*.step
+*.stl
+*.blend
+*.blend1
+*.blend[0-9]*
+*.png
+*.exr
+
+# Generated maze models and 2D render outputs
+*.maze.json
+*.3d-plan.json
+*.height.json
+*.svg
+
+# Local references and external source links
+*.pdf
+SchemeSource
+
+# Godot editor cache
+godot/.godot/
+
+build123d_examples
