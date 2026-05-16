@@ -170,37 +170,61 @@ func _box_chamfer_contexts(primitives: Array) -> Dictionary:
 		var max_x := float(entry["max_x"])
 		var min_y := float(entry["min_y"])
 		var max_y := float(entry["max_y"])
-		var level_left: Array = right_edges.get(_edge_key(top, min_x), [])
-		var level_right: Array = left_edges.get(_edge_key(top, max_x), [])
-		var level_min_y: Array = max_y_edges.get(_edge_key(top, min_y), [])
-		var level_max_y: Array = min_y_edges.get(_edge_key(top, max_y), [])
-		var level_blocks_left := _has_covering_interval(level_left, min_y, max_y)
-		var level_blocks_right := _has_covering_interval(level_right, min_y, max_y)
-		var level_blocks_min_y := _has_covering_interval(level_min_y, min_x, max_x)
-		var level_blocks_max_y := _has_covering_interval(level_max_y, min_x, max_x)
-		var chamfer_left := not level_blocks_left
-		var chamfer_right := not level_blocks_right
-		var chamfer_min_y := not level_blocks_min_y
-		var chamfer_max_y := not level_blocks_max_y
-		var level_neighbor_at_left_edge := _has_interval_overlap(level_min_y, min_x, minf(min_x + radius, max_x)) or _has_interval_overlap(level_max_y, min_x, minf(min_x + radius, max_x))
-		var level_neighbor_at_right_edge := _has_interval_overlap(level_min_y, maxf(min_x, max_x - radius), max_x) or _has_interval_overlap(level_max_y, maxf(min_x, max_x - radius), max_x)
-		var level_neighbor_at_min_y_edge := _has_interval_overlap(level_left, min_y, minf(min_y + radius, max_y)) or _has_interval_overlap(level_right, min_y, minf(min_y + radius, max_y))
-		var level_neighbor_at_max_y_edge := _has_interval_overlap(level_left, maxf(min_y, max_y - radius), max_y) or _has_interval_overlap(level_right, maxf(min_y, max_y - radius), max_y)
-		chamfer_left = chamfer_left and not _has_stair_blocking_box_edge(stair_right_edges.get(_side_key(min_x), []), min_y, max_y, bottom, top, level_neighbor_at_left_edge)
-		chamfer_right = chamfer_right and not _has_stair_blocking_box_edge(stair_left_edges.get(_side_key(max_x), []), min_y, max_y, bottom, top, level_neighbor_at_right_edge)
-		chamfer_min_y = chamfer_min_y and not _has_stair_blocking_box_edge(stair_max_y_edges.get(_side_key(min_y), []), min_x, max_x, bottom, top, level_neighbor_at_min_y_edge)
-		chamfer_max_y = chamfer_max_y and not _has_stair_blocking_box_edge(stair_min_y_edges.get(_side_key(max_y), []), min_x, max_x, bottom, top, level_neighbor_at_max_y_edge)
-		var context := {
-			"radius": radius,
-			"left": chamfer_left,
-			"right": chamfer_right,
-			"min_y": chamfer_min_y,
-			"max_y": chamfer_max_y,
-			"cut_min_min": level_blocks_left and level_blocks_min_y and not corners["max_max"].has(_corner_key(top, min_x, min_y)),
-			"cut_max_min": level_blocks_right and level_blocks_min_y and not corners["min_max"].has(_corner_key(top, max_x, min_y)),
-			"cut_max_max": level_blocks_right and level_blocks_max_y and not corners["min_min"].has(_corner_key(top, max_x, max_y)),
-			"cut_min_max": level_blocks_left and level_blocks_max_y and not corners["max_min"].has(_corner_key(top, min_x, max_y)),
+		var level_edges := {
+			"left": right_edges.get(_edge_key(top, min_x), []),
+			"right": left_edges.get(_edge_key(top, max_x), []),
+			"min_y": max_y_edges.get(_edge_key(top, min_y), []),
+			"max_y": min_y_edges.get(_edge_key(top, max_y), []),
 		}
+		var edge_ranges := {
+			"left": Vector2(min_y, max_y),
+			"right": Vector2(min_y, max_y),
+			"min_y": Vector2(min_x, max_x),
+			"max_y": Vector2(min_x, max_x),
+		}
+		var stair_edges := {
+			"left": stair_right_edges.get(_side_key(min_x), []),
+			"right": stair_left_edges.get(_side_key(max_x), []),
+			"min_y": stair_max_y_edges.get(_side_key(min_y), []),
+			"max_y": stair_min_y_edges.get(_side_key(max_y), []),
+		}
+		var neighbor_specs := {
+			"left": [["min_y", min_x, minf(min_x + radius, max_x)], ["max_y", min_x, minf(min_x + radius, max_x)]],
+			"right": [["min_y", maxf(min_x, max_x - radius), max_x], ["max_y", maxf(min_x, max_x - radius), max_x]],
+			"min_y": [["left", min_y, minf(min_y + radius, max_y)], ["right", min_y, minf(min_y + radius, max_y)]],
+			"max_y": [["left", maxf(min_y, max_y - radius), max_y], ["right", maxf(min_y, max_y - radius), max_y]],
+		}
+		var level_blocks := {}
+		var context := {"radius": radius}
+		for side in ["left", "right", "min_y", "max_y"]:
+			var edge_range: Vector2 = edge_ranges[side]
+			var level_blocked := _has_covering_interval(level_edges[side], edge_range.x, edge_range.y)
+			var level_neighbor := false
+			for neighbor_spec in neighbor_specs[side]:
+				if _has_interval_overlap(level_edges[neighbor_spec[0]], float(neighbor_spec[1]), float(neighbor_spec[2])):
+					level_neighbor = true
+					break
+			level_blocks[side] = level_blocked
+			context[side] = not level_blocked and not _has_stair_blocking_box_edge(
+				stair_edges[side],
+				edge_range.x,
+				edge_range.y,
+				bottom,
+				top,
+				level_neighbor
+			)
+		for corner_spec in [
+			["min_min", "left", "min_y", "max_max", Vector2(min_x, min_y)],
+			["max_min", "right", "min_y", "min_max", Vector2(max_x, min_y)],
+			["max_max", "right", "max_y", "min_min", Vector2(max_x, max_y)],
+			["min_max", "left", "max_y", "max_min", Vector2(min_x, max_y)],
+		]:
+			var point: Vector2 = corner_spec[4]
+			context["cut_%s" % corner_spec[0]] = (
+				bool(level_blocks[corner_spec[1]])
+				and bool(level_blocks[corner_spec[2]])
+				and not corners[corner_spec[3]].has(_corner_key(top, point.x, point.y))
+			)
 		_assert_corner_cuts_follow_edge_flags(context)
 		contexts[int(entry["index"])] = context
 	return contexts
