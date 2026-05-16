@@ -129,6 +129,8 @@ func set_walk_graph(walk_graph: Dictionary) -> void:
 
 
 func camera_forward_flat() -> Vector3:
+	if overview:
+		return -_overview_offset_flat()
 	return -_camera_offset_flat()
 
 
@@ -311,7 +313,7 @@ func _overview_offset_direction() -> Vector3:
 
 
 func _overview_offset_flat() -> Vector3:
-	return Vector3(0.0, 0.0, 1.0)
+	return Vector3(_overview_offset_direction().x, 0.0, _overview_offset_direction().z).normalized()
 
 
 func _camera_offset() -> Vector3:
