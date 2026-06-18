@@ -1,6 +1,7 @@
 # Hashes are computed after normalizing the STEP FILE_NAME timestamp.
-379375c9f861db2c95ba40264e6d9796ebaccf528aa2defb3fc0651bff0871da  crossed-inf-3d.step
-48a349a262f8e19ca0db8a7ead30ee92a184a2a202d01f22e31fedcf8c6778ce  crossed-art-3d.step
-5a796ae1892d5fab31ffc141f0149c01a9e827063328efbaca7d43654b97a2bd  crossed-bigart-3d.step
-3053b0be64b6ef028c040cef59666289788c86cde9a62ba5a1d7a8cc74c9026a  crossed-maze-3d.step
-bba57fde96db0b670db7cfecf3bef7863fe171ba5400632a93a2ba6ac92069ca  crossed-bridge-3d.step
+# Baseline generated with build123d 0.11.0.
+445e5eb49801218b3cf674a9c785fb9b90f810b6fe35542a12c44849166bef92  crossed-inf-3d.step
+d746d479d3e1f310041ce47dc6160d2dac5d2ae6cc94fb25596a22da37ed8b97  crossed-art-3d.step
+78ff99bb3f4ba9934c3de3eda5d3ac09bbd2fc6fd2dc4b68f55c8744b1cf8f25  crossed-bigart-3d.step
+5f921e1a5fc0a68e702e5bcff4632ba29aab9fad68b76747112f1752ca6041c6  crossed-maze-3d.step
+de9ce2ff6fbbf121d759a5cc1cc264f7e15e6679e53a971cb07a83ea7ae5b091  crossed-bridge-3d.step
