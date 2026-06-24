@@ -270,8 +270,19 @@ def solution_primitive_faces(primitive: dict[str, object], *, z_scale: float) ->
     primitive_type = primitive.get("type")
     if primitive_type == "ribbon_box":
         top = float(primitive["top"]) * z_scale
+        thickness = float(primitive.get("thickness", 0.0)) * z_scale
         center = point2(primitive["center"])
         half = float(primitive["width"]) / 2
+        if thickness > EPSILON:
+            return box_faces(
+                center[0] - half,
+                center[1] - half,
+                center[0] + half,
+                center[1] + half,
+                top - thickness,
+                top,
+                "solution",
+            )
         return [
             upward_face(
                 (
@@ -287,9 +298,23 @@ def solution_primitive_faces(primitive: dict[str, object], *, z_scale: float) ->
     if primitive_type == "ribbon_segment":
         start = point2(primitive["start"])
         end = point2(primitive["end"])
-        offset = segment_offset(start, end, float(primitive["width"]))
+        width = float(primitive["width"])
         start_z = float(primitive["start_z"]) * z_scale
         end_z = float(primitive["end_z"]) * z_scale
+        thickness = float(primitive.get("thickness", 0.0)) * z_scale
+        if thickness > EPSILON:
+            return segment_prism_faces(
+                start,
+                end,
+                width,
+                start_z - thickness,
+                end_z - thickness,
+                start_z,
+                end_z,
+                "solution",
+                "solution",
+            )
+        offset = segment_offset(start, end, width)
         return [
             upward_face(
                 (
