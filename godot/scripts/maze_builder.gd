@@ -264,7 +264,8 @@ func _box_chamfer_contexts(primitives: Array) -> Dictionary:
 func _box_can_chamfer(primitive: Dictionary) -> bool:
 	if not visual_chamfer_boxes or visual_chamfer_radius <= 0.0:
 		return false
-	if primitive.get("type", "") != "box" or primitive.get("kind", "") == "base_plate":
+	var kind: String = primitive.get("kind", "")
+	if primitive.get("type", "") != "box" or kind == "base_plate" or kind == "support":
 		return false
 	return true
 
