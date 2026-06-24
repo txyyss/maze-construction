@@ -316,16 +316,9 @@ def ribbon_box(
     thickness: float,
 ):
     center_x, center_y = center
+    if thickness <= 0:
+        raise ValueError("Solution ribbon thickness must be positive")
     bottom = top - thickness
-    if thickness == 0:
-        return ribbon_face(
-            (center_x - width / 2, center_y),
-            top,
-            (center_x + width / 2, center_y),
-            top,
-            width,
-            0.0,
-        )
     return rect_solid(
         center_x - width / 2,
         center_y - width / 2,
@@ -368,8 +361,8 @@ def ribbon_face(
     face = Face(Wire.make_polygon(points, close=True))
     if width <= 0:
         raise ValueError("Solution ribbon width must be positive")
-    if thickness == 0:
-        return face
+    if thickness <= 0:
+        raise ValueError("Solution ribbon thickness must be positive")
     return extrude(face, amount=thickness, dir=(0, 0, -1))
 
 

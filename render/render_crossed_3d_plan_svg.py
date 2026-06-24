@@ -271,30 +271,19 @@ def solution_primitive_faces(primitive: dict[str, object], *, z_scale: float) ->
     if primitive_type == "ribbon_box":
         top = float(primitive["top"]) * z_scale
         thickness = float(primitive.get("thickness", 0.0)) * z_scale
+        if thickness <= EPSILON:
+            raise ValueError("SVG rendering requires positive solution ribbon thickness")
         center = point2(primitive["center"])
         half = float(primitive["width"]) / 2
-        if thickness > EPSILON:
-            return box_faces(
-                center[0] - half,
-                center[1] - half,
-                center[0] + half,
-                center[1] + half,
-                top - thickness,
-                top,
-                "solution",
-            )
-        return [
-            upward_face(
-                (
-                    (center[0] - half, center[1] - half, top),
-                    (center[0] + half, center[1] - half, top),
-                    (center[0] + half, center[1] + half, top),
-                    (center[0] - half, center[1] + half, top),
-                ),
-                "solution",
-                "solution_top",
-            )
-        ]
+        return box_faces(
+            center[0] - half,
+            center[1] - half,
+            center[0] + half,
+            center[1] + half,
+            top - thickness,
+            top,
+            "solution",
+        )
     if primitive_type == "ribbon_segment":
         start = point2(primitive["start"])
         end = point2(primitive["end"])
@@ -302,31 +291,19 @@ def solution_primitive_faces(primitive: dict[str, object], *, z_scale: float) ->
         start_z = float(primitive["start_z"]) * z_scale
         end_z = float(primitive["end_z"]) * z_scale
         thickness = float(primitive.get("thickness", 0.0)) * z_scale
-        if thickness > EPSILON:
-            return segment_prism_faces(
-                start,
-                end,
-                width,
-                start_z - thickness,
-                end_z - thickness,
-                start_z,
-                end_z,
-                "solution",
-                "solution",
-            )
-        offset = segment_offset(start, end, width)
-        return [
-            upward_face(
-                (
-                    (start[0] + offset[0], start[1] + offset[1], start_z),
-                    (end[0] + offset[0], end[1] + offset[1], end_z),
-                    (end[0] - offset[0], end[1] - offset[1], end_z),
-                    (start[0] - offset[0], start[1] - offset[1], start_z),
-                ),
-                "solution",
-                "solution_top",
-            )
-        ]
+        if thickness <= EPSILON:
+            raise ValueError("SVG rendering requires positive solution ribbon thickness")
+        return segment_prism_faces(
+            start,
+            end,
+            width,
+            start_z - thickness,
+            end_z - thickness,
+            start_z,
+            end_z,
+            "solution",
+            "solution",
+        )
     return []
 
 

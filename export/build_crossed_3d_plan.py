@@ -68,8 +68,8 @@ class Crossed3DOptions:
             raise ValueError("solution width must not exceed lane width")
         if self.solution_lift <= 0:
             raise ValueError("solution lift must be positive")
-        if self.solution_thickness < 0:
-            raise ValueError("solution thickness must not be negative")
+        if self.solution_thickness <= 0:
+            raise ValueError("solution thickness must be positive")
         if self.solution_thickness >= self.solution_lift:
             raise ValueError("solution thickness must be less than solution lift")
 
@@ -145,7 +145,7 @@ CROSSED_3D_OPTION_ARGUMENTS = (
         ("--solution-thickness",),
         "solution_thickness",
         float,
-        "Thickness of the solution ribbon; use 0 for surface-only",
+        "Positive thickness of the raised solution ribbon",
     ),
 )
 
