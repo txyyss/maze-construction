@@ -24,6 +24,7 @@ from core.crossed_maze import (
 
 Point2D = tuple[float, float]
 SpatialKey = tuple[int, int]
+SupportStrategy = Literal["solid", "posts"]
 WORLD_SIDE_DELTA: dict[Side, Point2D] = {
     "north": (0.0, 1.0),
     "south": (0.0, -1.0),
@@ -46,6 +47,7 @@ class Crossed3DOptions:
     solution_width: float
     solution_lift: float
     solution_thickness: float
+    support_strategy: SupportStrategy
 
     def __post_init__(self) -> None:
         if self.cell_size <= 0:
@@ -72,6 +74,8 @@ class Crossed3DOptions:
             raise ValueError("solution thickness must be positive")
         if self.solution_thickness >= self.solution_lift:
             raise ValueError("solution thickness must be less than solution lift")
+        if self.support_strategy not in {"solid", "posts"}:
+            raise ValueError("support strategy must be 'solid' or 'posts'")
 
     def top_z(self, level: int | float) -> float:
         return self.base_height + level * self.level_height
@@ -94,6 +98,7 @@ DEFAULT_CROSSED_3D_OPTIONS = Crossed3DOptions(
     solution_width=3.0,
     solution_lift=2.0,
     solution_thickness=0.15,
+    support_strategy="posts",
 )
 
 CROSSED_3D_OPTION_ARGUMENTS = (
@@ -147,10 +152,16 @@ CROSSED_3D_OPTION_ARGUMENTS = (
         float,
         "Positive thickness of the raised solution ribbon",
     ),
+    (
+        ("--support-strategy",),
+        "support_strategy",
+        str,
+        "Support strategy for raised platforms: solid or posts",
+    ),
 )
 
 
-MazeBoxKind = Literal["base_plate", "platform", "bridge", "connector", "opening"]
+MazeBoxKind = Literal["base_plate", "platform", "bridge", "connector", "opening", "support"]
 SolutionRibbonKind = Literal["node", "link", "opening"]
 
 
@@ -375,6 +386,11 @@ def build_crossed_3d_plan(
     validate_bridge_clearance(model, options, include_solution=include_solution)
     nodes_by_id = json_nodes_by_id(nodes)
     crossing_over_nodes = crossing_node_set(model, "over_node")
+    support_node_ids = (
+        key_support_node_ids(model, nodes_by_id, heights, crossing_over_nodes)
+        if options.support_strategy == "posts"
+        else set()
+    )
 
     maze_primitives: list[MazePrimitive] = []
     if options.base_plate_height > 0:
@@ -405,15 +421,33 @@ def build_crossed_3d_plan(
                 node_spatial_key(node),
             )
         else:
+            platform_bottom = (
+                0.0
+                if options.support_strategy == "solid"
+                else options.connector_bottom_z(top)
+            )
             primitive = centered_box_primitive(
                 "platform",
                 center,
                 options.lane_width,
-                0.0,
+                platform_bottom,
                 top,
                 node_spatial_key(node),
             )
         maze_primitives.append(primitive)
+        if node_id in support_node_ids:
+            support_top = options.connector_bottom_z(top)
+            if support_top > 0:
+                maze_primitives.append(
+                    centered_box_primitive(
+                        "support",
+                        center,
+                        options.lane_width,
+                        0.0,
+                        support_top,
+                        node_spatial_key(node),
+                    )
+                )
 
     for link in links:
         left = json_node_ref(link, "from")
@@ -474,6 +508,68 @@ def build_crossed_3d_plan(
         tuple(solution_primitives),
         walk_graph,
     )
+
+
+def key_support_node_ids(
+    model: dict[str, object],
+    nodes_by_id: dict[str, dict[str, object]],
+    heights: dict[str, int],
+    crossing_over_nodes: set[str],
+) -> set[str]:
+    neighbors = node_neighbor_ids(model)
+    opening_nodes = {node_id for node_id, _side in opening_node_sides(model)}
+    support_nodes: set[str] = set()
+
+    for node_id, node in nodes_by_id.items():
+        if node_id in crossing_over_nodes:
+            continue
+        node_neighbors = neighbors.get(node_id, [])
+        if node_id in opening_nodes or len(node_neighbors) <= 1:
+            support_nodes.add(node_id)
+            continue
+        if any(heights[neighbor_id] != heights[node_id] for neighbor_id in node_neighbors):
+            support_nodes.add(node_id)
+            continue
+        if len(node_neighbors) != 2:
+            continue
+        directions = [
+            node_direction(node, nodes_by_id[neighbor_id])
+            for neighbor_id in node_neighbors
+        ]
+        if not opposite_directions(directions[0], directions[1]):
+            support_nodes.add(node_id)
+
+    return support_nodes
+
+
+def node_neighbor_ids(model: dict[str, object]) -> dict[str, list[str]]:
+    neighbors: dict[str, list[str]] = {}
+    for link in model["links"]:
+        left = json_node_ref(link, "from")
+        right = json_node_ref(link, "to")
+        neighbors.setdefault(left, []).append(right)
+        neighbors.setdefault(right, []).append(left)
+    return neighbors
+
+
+def node_direction(
+    from_node: dict[str, object],
+    to_node: dict[str, object],
+) -> tuple[int, int]:
+    from_row, from_col = node_cell(from_node)
+    to_row, to_col = node_cell(to_node)
+    return sign(to_row - from_row), sign(to_col - from_col)
+
+
+def opposite_directions(
+    left: tuple[int, int],
+    right: tuple[int, int],
+) -> bool:
+    return left[0] == -right[0] and left[1] == -right[1]
+
+
+def sign(value: int) -> int:
+    return (value > 0) - (value < 0)
 
 
 def build_walk_graph(
