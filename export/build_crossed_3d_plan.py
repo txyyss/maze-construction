@@ -48,6 +48,7 @@ class Crossed3DOptions:
     solution_lift: float
     solution_thickness: float
     support_strategy: SupportStrategy
+    support_width: int
 
     def __post_init__(self) -> None:
         if self.cell_size <= 0:
@@ -76,6 +77,10 @@ class Crossed3DOptions:
             raise ValueError("solution thickness must be less than solution lift")
         if self.support_strategy not in {"solid", "posts"}:
             raise ValueError("support strategy must be 'solid' or 'posts'")
+        if self.support_width <= 0:
+            raise ValueError("support width must be positive")
+        if self.support_width > self.lane_width:
+            raise ValueError("support width must not exceed lane width")
 
     def top_z(self, level: int | float) -> float:
         return self.base_height + level * self.level_height
@@ -90,7 +95,7 @@ class Crossed3DOptions:
 DEFAULT_CROSSED_3D_OPTIONS = Crossed3DOptions(
     cell_size=8.0,
     lane_width=4.0,
-    base_height=4.0,
+    base_height=2.0,
     level_height=5.0,
     base_plate_height=0.25,
     opening_extension=0.0,
@@ -99,6 +104,7 @@ DEFAULT_CROSSED_3D_OPTIONS = Crossed3DOptions(
     solution_lift=2.0,
     solution_thickness=0.15,
     support_strategy="posts",
+    support_width=1,
 )
 
 CROSSED_3D_OPTION_ARGUMENTS = (
@@ -157,6 +163,12 @@ CROSSED_3D_OPTION_ARGUMENTS = (
         "support_strategy",
         str,
         "Support strategy for raised platforms: solid or posts",
+    ),
+    (
+        ("--support-width",),
+        "support_width",
+        int,
+        "Integer width of square support posts, not exceeding lane width",
     ),
 )
 
@@ -442,7 +454,7 @@ def build_crossed_3d_plan(
                     centered_box_primitive(
                         "support",
                         center,
-                        options.lane_width,
+                        options.support_width,
                         0.0,
                         support_top,
                         node_spatial_key(node),
