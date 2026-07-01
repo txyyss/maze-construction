@@ -14,9 +14,9 @@ For crossed/weave mazes, the model contains:
 - `openings`
 - `height_plan`
 
-The `height_plan` is part of the model. SVG, STEP/STL, Blender, and future
-Godot code may ignore fields they do not need, but they should not recompute a
-different maze topology.
+The `height_plan` is part of the model. SVG, STEP/STL, and Godot code may
+ignore fields they do not need, but they should not recompute a different maze
+topology.
 
 ## Directory Layout
 
@@ -39,7 +39,6 @@ Maze/
     convert_step_to_stl.py
     crossed_3d_step_baseline.sha256
     export_crossed_3d_solid.py
-    make_blender_maze_scene.py
   examples/
     crossed/
     nocross/
@@ -51,8 +50,8 @@ planning.
 
 `render/` owns 2D SVG render commands.
 
-`export/` owns backend-independent crossed 3D planning, STEP/STL export,
-STEP-to-STL conversion, and Blender scene setup.
+`export/` owns backend-independent crossed 3D planning, STEP/STL export, and
+STEP-to-STL conversion.
 
 `examples/` contains Scheme-style input matrices used for generation examples.
 
@@ -107,8 +106,8 @@ This module converts:
 maze graph + crossings + height_plan
 ```
 
-into backend-independent semantic primitives. It should not import `build123d`,
-Blender, or Godot APIs.
+into backend-independent semantic primitives. It should not import backend APIs
+such as `build123d` or Godot APIs.
 
 Current primitive roles include:
 
@@ -139,10 +138,6 @@ its primitives to `build123d` solids/faces for STEP/STL export. It does not read
 ```bash
 python -m export.export_crossed_3d_solid crossed-art.3d-plan.json --step crossed-art-3d.step
 ```
-
-`export/make_blender_maze_scene.py` imports generated STL files and sets up
-materials, HDRI/lights, cameras, still rendering, and `.blend` output. It should
-not contain maze topology or crossing-height rules.
 
 Future Godot code should consume the same 3D plan JSON and translate its
 primitives to Godot meshes/collision shapes instead of reimplementing
