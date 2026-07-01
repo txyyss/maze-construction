@@ -1,11 +1,21 @@
-# Maze
+# Maze Construction
 
-Experimental code for generating, rendering, and exploring 2D/3D mazes.
+Experimental code for constructing, rendering, exporting, and interactively
+exploring 2D/3D mazes from prescribed solution paths.
 
-This repository is a personal research/prototyping codebase rather than a
-polished package. The main ideas are:
+This is the companion/follow-up repository to
+[txyyss/opt-maze](https://github.com/txyyss/opt-maze). `opt-maze` contains the
+SMT-based path-synthesis part of the pipeline for the Bridges 2026 paper
+*From Patterns to Maze Solutions: An SMT-Based Construction*: it produces
+solution paths on a grid, either planar or layered with crossings for woven
+mazes. This repository starts after that step. Given a prescribed solution path
+encoded as a tile matrix, it constructs complete maze models and turns them
+into visual, physical, and interactive forms.
 
-- Generate perfect mazes from a prescribed solution path.
+The code is a personal research/prototyping codebase rather than a polished
+package. The main pieces are:
+
+- Generate perfect maze models from a prescribed solution path.
 - Support both ordinary no-crossing mazes and crossed/weave mazes.
 - Derive a height plan for crossed mazes so over/under passages can become a
   simple 3D stepped structure.
@@ -21,7 +31,7 @@ Generated outputs such as `*.maze.json`, `*.3d-plan.json`, `*.step`, `*.stl`,
 core/       Maze model generation, solving, validation, and height planning.
 render/     2D SVG renderers and the crossed 3D NPR SVG renderer.
 export/     Crossed 3D plan builder and STEP/STL export helpers.
-examples/   Input solution matrices used by the generators.
+examples/   Prescribed solution tile matrices used by the generators.
 godot/      Godot 4.7 interactive prototype.
 ```
 
@@ -44,7 +54,7 @@ Optional tools:
 
 ## Crossed Maze Example
 
-Generate a crossed/weave maze model:
+Generate a crossed/weave maze model from a prescribed solution tile matrix:
 
 ```bash
 python -m core.generate_crossed_maze examples/crossed/inf-sol.txt -o crossed-inf.maze.json --seed 1
@@ -82,7 +92,7 @@ rsvg-convert crossed-inf-npr.svg -o crossed-inf-npr.png
 
 ## No-Crossing Maze Example
 
-Generate an ordinary maze model:
+Generate an ordinary maze model from a prescribed solution tile matrix:
 
 ```bash
 python -m core.generate_nocross_maze examples/nocross/inf-sol.txt -o inf.maze.json --seed 1
