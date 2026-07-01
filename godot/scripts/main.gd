@@ -91,6 +91,8 @@ func _apply_hdri_environment(environment: Environment, path: String) -> bool:
 func _load_panorama_texture(path: String) -> Texture2D:
 	var image := Image.new()
 	var global_path := ProjectSettings.globalize_path(path) if path.begins_with("res://") or path.begins_with("user://") else path
+	if not FileAccess.file_exists(global_path):
+		return null
 	var error := image.load(global_path)
 	if error != OK:
 		push_warning("Could not load HDRI environment: %s" % global_path)

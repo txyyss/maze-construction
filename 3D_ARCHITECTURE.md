@@ -31,6 +31,7 @@ Maze/
     nocross_maze.py
     scheme_matrix.py
   render/
+    render_crossed_3d_plan_svg.py
     render_crossed_maze.py
     render_nocross_maze.py
   export/
@@ -48,14 +49,14 @@ Maze/
 `core/` owns maze parsing, model generation, validation, solving, and height
 planning.
 
-`render/` owns 2D SVG render commands.
+`render/` owns 2D SVG render commands and the crossed 3D NPR SVG renderer.
 
 `export/` owns backend-independent crossed 3D planning, STEP/STL export, and
 STEP-to-STL conversion.
 
 `examples/` contains Scheme-style input matrices used for generation examples.
 
-`godot/` is reserved for interactive prototypes.
+`godot/` contains the Godot 4.7 interactive prototype.
 
 ## Crossed Export Flow
 
@@ -69,7 +70,7 @@ examples/crossed/*-sol.txt
   -> *.3d-plan.json
      backend-independent geometric primitives
   -> backend output
-     STEP/STL now, Godot scene data later
+     STEP/STL solids, NPR SVG, or Godot scene geometry
 ```
 
 The first step generates the maze's mathematical/topological model:
@@ -118,7 +119,7 @@ Current primitive roles include:
 - `opening`: entrance/exit extension.
 - `solution_ribbon`: visible solved-path ribbon.
 
-Future Godot work should reuse this same structural interpretation instead of
+Godot code should reuse this same structural interpretation instead of
 reimplementing crossing and height rules independently.
 
 The command writes a backend-independent 3D plan JSON:
@@ -139,9 +140,9 @@ its primitives to `build123d` solids/faces for STEP/STL export. It does not read
 python -m export.export_crossed_3d_solid crossed-art.3d-plan.json --step crossed-art-3d.step
 ```
 
-Future Godot code should consume the same 3D plan JSON and translate its
-primitives to Godot meshes/collision shapes instead of reimplementing
-crossing, height, bridge, stair, or solution-ribbon rules.
+The Godot prototype consumes the same 3D plan JSON and translates its
+primitives to Godot meshes instead of reimplementing crossing, height, bridge,
+stair, or solution-ribbon rules.
 
 ## Baseline Check
 
