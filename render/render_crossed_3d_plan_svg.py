@@ -955,20 +955,20 @@ def face_color(face: ProjectedFace) -> str:
     if face.material == "solution":
         return "#e31b23"
     if face.material == "base_plate":
-        return "#dce7ee" if normal[2] > 0.45 else "#9eabb6"
+        return "#def0ff" if normal[2] > 0.45 else "#9fb2c2"
     if normal[2] > 0.7:
-        return "#f6f0d5"
+        return "#ffffff"
     if normal[2] < -0.4:
-        return "#8f8773"
+        return "#b5b5b5"
     if abs(normal[0]) >= abs(normal[1]):
-        return "#d9cfb1" if normal[0] > 0 else "#c7bea5"
-    return "#b8af98" if normal[1] > 0 else "#e1d7ba"
+        return "#e6e6e6" if normal[0] > 0 else "#d8d8d8"
+    return "#c8c8c8" if normal[1] > 0 else "#eeeeee"
 
 
 def edge_color(edge: ProjectedEdge) -> str:
     if edge.material == "solution":
         return "#b11118"
-    return "#7f765f"
+    return "#111111"
 
 
 def material_order(material: str) -> int:
