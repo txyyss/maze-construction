@@ -5,11 +5,13 @@ const MazeInputActions = preload("res://scripts/input_actions.gd")
 
 const MODE_MANUAL := "manual"
 const MODE_AUTO := "auto"
+const AUTO_SPEED_MULTIPLIERS := [1.0, 1.5, 2.0, 3.0, 4.0]
 
 @export var player_path: NodePath
 
 var _mode := MODE_MANUAL
 var _pending_mode := ""
+var _auto_speed_index := 0
 var _solution_path: Array[String] = []
 var _solution_index: Dictionary = {}
 var _end_node := ""
@@ -39,6 +41,12 @@ func set_walk_graph(walk_graph: Dictionary) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed(MazeInputActions.AUTO_SOLVE_TOGGLE):
 		_toggle_mode()
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed(MazeInputActions.AUTO_SPEED_DOWN):
+		_adjust_auto_speed(-1)
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed(MazeInputActions.AUTO_SPEED_UP):
+		_adjust_auto_speed(1)
 		get_viewport().set_input_as_handled()
 
 
@@ -95,14 +103,17 @@ func _apply_mode(mode: String) -> void:
 		if plan.is_empty():
 			_mode = MODE_MANUAL
 			player.set_manual_input_enabled(true)
+			player.set_speed_multiplier(1.0)
 			_clear_plan()
 			return
 		_mode = MODE_AUTO
 		player.set_manual_input_enabled(false)
+		player.set_speed_multiplier(_auto_speed_multiplier())
 		_set_plan(plan)
 	else:
 		_mode = MODE_MANUAL
 		player.set_manual_input_enabled(true)
+		player.set_speed_multiplier(1.0)
 		_clear_plan()
 
 
@@ -148,6 +159,17 @@ func _last_solution_route_index(route: Array[String]) -> int:
 func _set_plan(plan: Array[String]) -> void:
 	_plan_queue = plan
 	_plan_cursor = 0
+
+
+func _adjust_auto_speed(delta: int) -> void:
+	_auto_speed_index = clampi(_auto_speed_index + delta, 0, AUTO_SPEED_MULTIPLIERS.size() - 1)
+	var player := _player()
+	if player != null and _mode == MODE_AUTO:
+		player.set_speed_multiplier(_auto_speed_multiplier())
+
+
+func _auto_speed_multiplier() -> float:
+	return float(AUTO_SPEED_MULTIPLIERS[_auto_speed_index])
 
 
 func _clear_plan() -> void:

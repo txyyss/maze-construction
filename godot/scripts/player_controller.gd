@@ -8,6 +8,7 @@ const PlanCoordinates = preload("res://scripts/plan_coordinates.gd")
 @export var visual_lift := 1.15
 @export var camera_controller_path: NodePath
 
+var _speed_multiplier := 1.0
 var _nodes: Dictionary = {}
 var _adjacency: Dictionary = {}
 var _current_node := ""
@@ -65,6 +66,7 @@ func _reset_motion_state() -> void:
 	_moving_to_node = ""
 	_moving_back_to_previous_node = false
 	_manual_input_enabled = true
+	_speed_multiplier = 1.0
 
 
 func _process(delta: float) -> void:
@@ -98,6 +100,10 @@ func _start_path(edge: Dictionary) -> void:
 
 func set_manual_input_enabled(enabled: bool) -> void:
 	_manual_input_enabled = enabled
+
+
+func set_speed_multiplier(multiplier: float) -> void:
+	_speed_multiplier = maxf(multiplier, 1.0)
 
 
 func is_moving() -> bool:
@@ -152,7 +158,7 @@ func _advance_along_path(delta: float) -> void:
 			_path_index += 1
 			_segment_progress = 0.0
 			continue
-		_segment_progress += move_speed * delta / length
+		_segment_progress += move_speed * _speed_multiplier * delta / length
 		if _segment_progress < 1.0:
 			position = start.lerp(end, _segment_progress)
 			return
