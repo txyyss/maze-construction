@@ -5,12 +5,13 @@ const MazeInputActions = preload("res://scripts/input_actions.gd")
 
 const MODE_MANUAL := "manual"
 const MODE_AUTO := "auto"
-const AUTO_SPEED_MULTIPLIERS := [1.0, 1.5, 2.0, 3.0, 4.0]
+const AUTO_SPEED_MULTIPLIERS := [1.0, 1.5, 2.0, 3.0, 4.0, 6.0]
 
 @export var player_path: NodePath
 
 var _mode := MODE_MANUAL
 var _pending_mode := ""
+var _pending_reset_to_start := false
 var _auto_speed_index := 0
 var _solution_path: Array[String] = []
 var _solution_index: Dictionary = {}
@@ -48,6 +49,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event.is_action_pressed(MazeInputActions.AUTO_SPEED_UP):
 		_adjust_auto_speed(1)
 		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed(MazeInputActions.RESET_TO_START):
+		_request_reset_to_start()
+		get_viewport().set_input_as_handled()
 
 
 func _process(_delta: float) -> void:
@@ -57,6 +61,8 @@ func _process(_delta: float) -> void:
 	if not player.is_moving() and _pending_mode != "":
 		_apply_mode(_pending_mode)
 		_pending_mode = ""
+	if not player.is_moving() and _pending_reset_to_start:
+		_reset_player_to_start(player)
 	if _mode != MODE_AUTO:
 		return
 	if player.is_moving():
@@ -76,6 +82,7 @@ func _toggle_mode() -> void:
 
 func _request_manual_mode() -> void:
 	_clear_plan()
+	_pending_reset_to_start = false
 	var player := _player()
 	if player != null and player.is_moving():
 		_pending_mode = MODE_MANUAL
@@ -87,6 +94,7 @@ func _request_auto_mode() -> void:
 	var player := _player()
 	if player == null:
 		return
+	_pending_reset_to_start = false
 	if player.is_moving():
 		_pending_mode = MODE_AUTO
 	else:
@@ -159,6 +167,23 @@ func _last_solution_route_index(route: Array[String]) -> int:
 func _set_plan(plan: Array[String]) -> void:
 	_plan_queue = plan
 	_plan_cursor = 0
+
+
+func _request_reset_to_start() -> void:
+	if _mode != MODE_MANUAL or _pending_mode != "":
+		return
+	var player := _player()
+	if player == null:
+		return
+	if player.is_moving():
+		_pending_reset_to_start = true
+	else:
+		_reset_player_to_start(player)
+
+
+func _reset_player_to_start(player: PlayerController) -> void:
+	_pending_reset_to_start = false
+	player.reset_to_start()
 
 
 func _adjust_auto_speed(delta: int) -> void:

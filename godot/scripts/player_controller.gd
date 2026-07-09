@@ -11,6 +11,7 @@ const PlanCoordinates = preload("res://scripts/plan_coordinates.gd")
 var _speed_multiplier := 1.0
 var _nodes: Dictionary = {}
 var _adjacency: Dictionary = {}
+var _start_node := ""
 var _current_node := ""
 var _path: Array[Vector3] = []
 var _path_index := 0
@@ -48,16 +49,15 @@ func set_walk_graph(walk_graph: Dictionary) -> void:
 		_adjacency[node_id] = []
 	for edge in walk_graph.get("edges", []):
 		_add_edge(edge)
-	_current_node = str(walk_graph.get("start_node", ""))
-	if _current_node == "" and not _nodes.is_empty():
-		_current_node = _nodes.keys()[0]
-	if _current_node != "":
-		position = _nodes[_current_node]
-		_explored_route = [_current_node]
+	_start_node = str(walk_graph.get("start_node", ""))
+	if _start_node == "" and not _nodes.is_empty():
+		_start_node = _nodes.keys()[0]
+	reset_to_start()
 
 
 func _reset_motion_state() -> void:
 	_current_node = ""
+	_start_node = ""
 	_path.clear()
 	_path_index = 0
 	_segment_progress = 0.0
@@ -104,6 +104,20 @@ func set_manual_input_enabled(enabled: bool) -> void:
 
 func set_speed_multiplier(multiplier: float) -> void:
 	_speed_multiplier = maxf(multiplier, 1.0)
+
+
+func reset_to_start() -> void:
+	if _start_node == "" or not _nodes.has(_start_node):
+		return
+	_path.clear()
+	_path_index = 0
+	_segment_progress = 0.0
+	_current_node = _start_node
+	_moving_from_node = ""
+	_moving_to_node = ""
+	_moving_back_to_previous_node = false
+	position = _nodes[_current_node]
+	_explored_route = [_current_node]
 
 
 func is_moving() -> bool:

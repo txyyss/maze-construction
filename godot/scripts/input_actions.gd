@@ -17,6 +17,7 @@ const TRAIL_TOGGLE := "trail_toggle"
 const AUTO_SOLVE_TOGGLE := "auto_solve_toggle"
 const AUTO_SPEED_DOWN := "auto_speed_down"
 const AUTO_SPEED_UP := "auto_speed_up"
+const RESET_TO_START := "reset_to_start"
 
 
 static func ensure_defaults() -> void:
@@ -36,6 +37,7 @@ static func ensure_defaults() -> void:
 	_ensure_action(AUTO_SOLVE_TOGGLE, [_key(KEY_SPACE)])
 	_ensure_action(AUTO_SPEED_DOWN, [_key(KEY_BRACKETLEFT)])
 	_ensure_action(AUTO_SPEED_UP, [_key(KEY_BRACKETRIGHT)])
+	_ensure_action(RESET_TO_START, [_key(KEY_BACKSPACE)])
 
 
 static func _ensure_action(action: StringName, events: Array[InputEvent]) -> void:
