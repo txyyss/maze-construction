@@ -61,13 +61,13 @@ def main() -> None:
         "--show-solution-path",
         action="store_true",
         default=True,
-        help="Include a separate raised 3D solution path overlay in STL/STEP output (default)",
+        help="Include the solution path in SVG and 3D output (default)",
     )
     solution_group.add_argument(
         "--hide-solution-path",
         action="store_false",
         dest="show_solution_path",
-        help="Do not include the 3D solution path overlay in STL/STEP output",
+        help="Do not include the solution path in SVG or 3D output",
     )
     parser.add_argument(
         "--solution-width",
@@ -100,7 +100,12 @@ def main() -> None:
 
     model = read_model(args.model_file)
     if args.svg:
-        write_svg(model, args.svg, cell_size=args.svg_cell_size)
+        write_svg(
+            model,
+            args.svg,
+            cell_size=args.svg_cell_size,
+            show_solution_path=args.show_solution_path,
+        )
         print(f"wrote {args.svg}")
 
     solid_options = {

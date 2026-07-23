@@ -432,6 +432,7 @@ def write_svg(
     cell_size: float = 18.0,
     margin: float = 8.0,
     wall_width: float = 2.0,
+    show_solution_path: bool = True,
 ) -> None:
     width = model.cols * cell_size + 2 * margin
     height = model.rows * cell_size + 2 * margin
@@ -447,15 +448,22 @@ def write_svg(
             f'<line x1="{sx1:g}" y1="{sy1:g}" x2="{sx2:g}" y2="{sy2:g}" />'
         )
 
-    solution_path = solve_model_path(model)
-    path_points = " ".join(
-        f"{point(col + 0.5, row + 0.5)[0]:g},{point(col + 0.5, row + 0.5)[1]:g}"
-        for row, col in solution_path
-    )
+    solution_svg = ""
+    if show_solution_path:
+        solution_path = solve_model_path(model)
+        path_points = " ".join(
+            f"{point(col + 0.5, row + 0.5)[0]:g},{point(col + 0.5, row + 0.5)[1]:g}"
+            for row, col in solution_path
+        )
+        solution_svg = (
+            f'<polyline points="{path_points}" fill="none" stroke="#d71920" '
+            f'stroke-width="{max(2.0, cell_size * 0.22):g}" stroke-linecap="round" '
+            'stroke-linejoin="round" opacity="0.75" />'
+        )
 
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="{width:g}" height="{height:g}" viewBox="0 0 {width:g} {height:g}">
   <rect width="100%" height="100%" fill="white" />
-  <polyline points="{path_points}" fill="none" stroke="#d71920" stroke-width="{max(2.0, cell_size * 0.22):g}" stroke-linecap="round" stroke-linejoin="round" opacity="0.75" />
+  {solution_svg}
   <g stroke="black" stroke-width="{wall_width:g}" stroke-linecap="square">
     {"".join(wall_lines)}
   </g>
